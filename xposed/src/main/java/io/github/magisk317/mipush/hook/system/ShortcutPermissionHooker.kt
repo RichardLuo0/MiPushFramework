@@ -44,17 +44,15 @@ object ShortcutPermissionHooker {
         }
     }
 
-    private fun hookPermission(targetPackageNameParamIndex: Int, hookExtra: (MethodHookParam.() -> Unit)? = null): HookCallback = {
+    private fun hookPermission(hookExtra: (MethodHookParam.() -> Unit)? = null): HookCallback = {
         replace {
             var token: Long? = null
-            if (fromXmsf()) {
-                token = Binder.clearCallingIdentity()
-                hookExtra?.invoke(this)
-            }
             try {
-                invokeOriginal()
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.targetException ?: e.cause ?: e
+                if (fromXmsf()) {
+                    token = Binder.clearCallingIdentity()
+                    hookExtra?.invoke(this)
+                }
+                proceed()
             } finally {
                 if (token != null) {
                     Binder.restoreCallingIdentity(token)
@@ -67,11 +65,11 @@ object ShortcutPermissionHooker {
         val startedAt = System.nanoTime()
         //    void pushDynamicShortcut(String packageName, in ShortcutInfo shortcut, int userId);
         findMethodExact(classShortcutService, "pushDynamicShortcut", String::class.java, ShortcutInfo::class.java, Int::class.java)
-            .hook(hookPermission(0))
+            .hook(hookPermission())
 
         //    int getMaxShortcutCountPerActivity(String packageName, int userId);
         findMethodExact(classShortcutService, "getMaxShortcutCountPerActivity", String::class.java, Int::class.java)
-            .hook(hookPermission(0))
+            .hook(hookPermission())
 
         MagiskOtel.event(
             name = "hook.load",
