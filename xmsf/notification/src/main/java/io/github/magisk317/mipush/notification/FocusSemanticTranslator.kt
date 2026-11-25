@@ -73,7 +73,7 @@ object FocusSemanticTranslator {
     data class Plan(
         val semantic: FocusSemantic?,
         val nativeDetection: LiveUpdateDetector.DetectionResult?,
-        val attachMiuiFocusExtras: Boolean,
+        val attachFocusPayload: Boolean,
         val allowIslandProxy: Boolean,
         val reason: String,
     ) {
@@ -90,7 +90,6 @@ object FocusSemanticTranslator {
         generatedFocusCandidate: Boolean,
         capabilities: Capabilities = Capabilities.current(),
     ): Plan = plan(
-        detected = LiveUpdateDetector.detect(context, metaInfo, packageName),
         configuredFocusParam = configuredFocusParam,
         generatedFocusParam = generatedFocusParam,
         generatedFocusCandidate = generatedFocusCandidate,
@@ -98,30 +97,12 @@ object FocusSemanticTranslator {
     )
 
     fun plan(
-        detected: LiveUpdateDetector.DetectionResult?,
-        metaInfo: PushMetaInfo,
-        packageName: String,
-        configuredFocusParam: String?,
-        generatedFocusParam: String?,
-        generatedFocusCandidate: Boolean,
-        capabilities: Capabilities,
-    ): Plan = plan(
-        detected = detected,
-        configuredFocusParam = configuredFocusParam,
-        generatedFocusParam = generatedFocusParam,
-        generatedFocusCandidate = generatedFocusCandidate,
-        capabilities = capabilities,
-    )
-
-    private fun plan(
-        detected: LiveUpdateDetector.DetectionResult?,
         configuredFocusParam: String?,
         generatedFocusParam: String?,
         generatedFocusCandidate: Boolean,
         capabilities: Capabilities,
     ): Plan {
         val corePlan = FocusSemanticCore.plan(
-            detected = detected?.toCoreDetection(),
             configuredFocusParam = configuredFocusParam,
             generatedFocusParam = generatedFocusParam,
             generatedFocusCandidate = generatedFocusCandidate,
@@ -132,12 +113,12 @@ object FocusSemanticTranslator {
         )
         val semantic = corePlan.semantic?.toFacadeSemantic()
         val nativeDetection = semantic?.takeUnless {
-            corePlan.attachMiuiFocusExtras || corePlan.allowIslandProxy
+            corePlan.attachFocusPayload || corePlan.allowIslandProxy
         }?.toDetectionResult()
         return Plan(
             semantic = semantic,
             nativeDetection = nativeDetection,
-            attachMiuiFocusExtras = corePlan.attachMiuiFocusExtras,
+            attachFocusPayload = corePlan.attachFocusPayload,
             allowIslandProxy = corePlan.allowIslandProxy,
             reason = corePlan.reason,
         )
@@ -148,17 +129,6 @@ object FocusSemanticTranslator {
 
     fun toPlatformSemanticStyle(style: SemanticStyle): Int =
         FocusSemanticCore.toPlatformSemanticStyle(style.toCoreSemanticStyle())
-
-    private fun LiveUpdateDetector.DetectionResult.toCoreDetection() =
-        LiveUpdateDetectorCore.DetectionResult(
-            isProgress = isProgress,
-            category = category.toCoreCategory(),
-            progressPercent = progressPercent,
-            progressText = progressText,
-            startLabel = startLabel,
-            endLabel = endLabel,
-            trackerLabel = trackerLabel,
-        )
 
     private fun FocusSemanticCore.Semantic.toFacadeSemantic() = FocusSemantic(
         category = category.toFacadeCategory(),

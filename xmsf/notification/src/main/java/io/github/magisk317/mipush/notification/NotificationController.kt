@@ -56,12 +56,8 @@ object NotificationController {
     }
 
     private const val TAG = "NotificationController"
-    private const val FOCUS_PARAM = "miui.focus.param"
-    private const val FOCUS_PICS = "miui.focus.pics"
-    private const val PIC_ICON = "miui.focus.pic_mipush_icon"
     private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     private const val ACTION_SHOW_ISLAND = "io.github.magisk317.mipush.action.SHOW_ISLAND"
-    private const val EXTRA_ALLOW_ISLAND_PROXY = "mipush_island_allow_proxy"
     private const val KIB = 1024
     private const val PER_USER_RANGE = 100_000L
     const val CHANNEL_WARN = "warn"
@@ -259,7 +255,6 @@ object NotificationController {
         }
 
         val previewNotification = ProgressStyleBuilder.buildNotification(context, notificationBuilder)
-        val generatedFocusCandidate = islandOptions.canBuildFocusPayload && !previewNotification.isGroupSummary()
         val rawConfiguredFocusParam = configuration.focusParam(null)
         val preliminaryFocusPlan = FocusSemanticTranslator.plan(
             context = context,
@@ -267,9 +262,9 @@ object NotificationController {
             packageName = packageName,
             configuredFocusParam = rawConfiguredFocusParam,
             generatedFocusParam = null,
-            generatedFocusCandidate = generatedFocusCandidate,
+            generatedFocusCandidate = false,
         )
-        val configuredFocusBundle = if (preliminaryFocusPlan.attachMiuiFocusExtras) {
+        val configuredFocusBundle = if (!rawConfiguredFocusParam.isNullOrBlank()) {
             NotificationFocusPayloadSupport.buildConfiguredFocusBundle(
                 context = context,
                 packageName = packageName,
@@ -280,44 +275,8 @@ object NotificationController {
         } else {
             null
         }
-        val generatedFocusBundle = if (
-            rawConfiguredFocusParam.isNullOrBlank() &&
-            configuredFocusBundle == null &&
-            generatedFocusCandidate
-        ) {
-            MiPushIslandPayloadBuilder.build(
-                context = context,
-                metaInfo = metaInfo,
-                packageName = packageName,
-                largeIcon = largeIcon,
-                notificationId = notificationId,
-                notificationIcon = previewNotification.getLargeIconCompat(),
-                keepNotificationVisible = islandOptions.showNotification,
-                options = islandOptions,
-                liveUpdateResult = preliminaryFocusPlan.semantic?.toDetectionResult()
-                    ?: preliminaryFocusPlan.nativeDetection,
-            )
-        } else {
-            null
-        }
-        val focusPlan = generatedFocusBundle
-            ?.getString(FOCUS_PARAM)
-            ?.let { generatedFocusParam ->
-                FocusSemanticTranslator.plan(
-                    context = context,
-                    metaInfo = metaInfo,
-                    packageName = packageName,
-                    configuredFocusParam = rawConfiguredFocusParam,
-                    generatedFocusParam = generatedFocusParam,
-                    generatedFocusCandidate = generatedFocusCandidate,
-                )
-            }
-            ?: preliminaryFocusPlan
-        val focusPayloadSource = when {
-            !rawConfiguredFocusParam.isNullOrBlank() -> "configured"
-            generatedFocusBundle != null -> "generated"
-            else -> "none"
-        }
+        val focusPlan = preliminaryFocusPlan
+        val focusPayloadSource = if (rawConfiguredFocusParam.isNullOrBlank()) "none" else "configured"
         logD(
             "focus payload plan pkg=$packageName id=$notificationId " +
                 "source=$focusPayloadSource reason=${focusPlan.reason}",
@@ -333,15 +292,9 @@ object NotificationController {
             contentIntent = previewNotification.contentIntent,
             notificationKey = NativeNotificationFeatureBuilder.notificationKey(packageName, notificationId, tag, userId),
         )
-        if (configuredFocusBundle != null && focusPlan.attachMiuiFocusExtras) {
+        if (configuredFocusBundle != null) {
             notificationBuilder.addExtras(configuredFocusBundle)
             notificationBuilder.priority = NotificationCompat.PRIORITY_HIGH
-        } else if (focusPlan.allowIslandProxy && !NotificationManagerEx.isHooked) {
-            notificationBuilder.addExtras(
-                Bundle().apply {
-                    putBoolean(EXTRA_ALLOW_ISLAND_PROXY, true)
-                }
-            )
         }
         // Stock 7.4.67-C t0.l applies top priority after style selection. Keep this after native
         // progress/message and focus translation because those product builders write HIGH.
@@ -406,38 +359,10 @@ object NotificationController {
             NativeNotificationFeatureBuilder.releaseMediaSession(packageName, notificationId, tag, userId)
             return NotifyResult.Failed
         }
-        // Whether the dynamic-island proxy actually assumed responsibility for displaying this
-        // notification. This captures the exact combination that previously decided the proxy
-        // takeover so the original-notification suppression gate (below) only fires when the proxy
-        // truly took over. If the proxy did NOT take over (island disabled, float mode off, focus
-        // authorization lost, payload build failed, or sendGeneratedProxy returned false) the
-        // original notification MUST remain posted, otherwise the user receives zero notifications.
-        val islandProxyTookOver = focusPlan.allowIslandProxy &&
-            generatedFocusBundle != null &&
-            NotificationIslandProxySupport.sendGeneratedProxy(
-                context = context,
-                metaInfo = metaInfo,
-                packageName = packageName,
-                notificationId = notificationId,
-                tag = tag,
-                notification = notification,
-                options = islandOptions,
-                resolveUserId = ::resolveNotificationUserId,
-            )
-        val notificationToPost = if (islandProxyTookOver) {
-            if (isMockReplay) {
-                logD("keep mock replay original notification alerting pkg=$packageName id=$notificationId")
-            } else {
-                NotificationIslandProxySupport.quietGeneratedStatusBarNotification(notificationBuilder)
-            }
-            NativeNotificationFeatureBuilder.buildNotification(
-                context,
-                notificationBuilder,
-                NativeNotificationFeatureBuilder.Result.NONE,
-            )
-        } else {
-            notification
-        }
+        // This path only forwards focus payloads explicitly supplied in PushMetaInfo.extra.
+        // No synthetic island/proxy payload is generated from the notification title or body.
+        val islandProxyTookOver = false
+        val notificationToPost = notification
         // Stock 7.4.67-C t$b.e clears/replaces the prior sweet timeout after the final build but
         // before any agent or NotificationManager publish attempt. Preserve that failure ordering.
         SweetNotificationCoordinator.onNotificationBuilt(

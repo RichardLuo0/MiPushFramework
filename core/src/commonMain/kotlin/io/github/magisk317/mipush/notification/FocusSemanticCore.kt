@@ -58,7 +58,7 @@ object FocusSemanticCore {
 
     data class Plan(
         val semantic: Semantic?,
-        val attachMiuiFocusExtras: Boolean,
+        val attachFocusPayload: Boolean,
         val allowIslandProxy: Boolean,
         val reason: String,
     )
@@ -139,25 +139,29 @@ object FocusSemanticCore {
     }
 
     fun plan(
-        detected: LiveUpdateDetectorCore.DetectionResult?,
         configuredFocusParam: String?,
         generatedFocusParam: String?,
         generatedFocusCandidate: Boolean,
         capabilities: Capabilities,
     ): Plan {
         val semantic = parse(configuredFocusParam, Source.CONFIGURED_FOCUS)
-            ?: detected?.takeIf { it.isProgress }?.toSemantic(Source.DETECTED)
             ?: parse(generatedFocusParam, Source.GENERATED_FOCUS)
         val configured = !configuredFocusParam.isNullOrBlank()
-        val attach = capabilities.supportsMiuiFocusExtras && configured
-        val proxy = capabilities.supportsMiuiFocusExtras && generatedFocusCandidate && !configured
+        // Focus payloads are also consumed by MiFocus Converter on non-MIUI systems. Do not
+        // conditionally drop the payload based on ROM; only retain the MIUI-specific proxy route
+        // when there is no explicit/generated payload to attach.
+        val attach = configured || !generatedFocusParam.isNullOrBlank()
+        val proxy = capabilities.supportsMiuiFocusExtras &&
+            generatedFocusCandidate &&
+            !configured &&
+            generatedFocusParam.isNullOrBlank()
         val native = semantic?.isProgressLike == true && !attach && !proxy
         return Plan(
             semantic = semantic,
-            attachMiuiFocusExtras = attach,
+            attachFocusPayload = attach,
             allowIslandProxy = proxy,
             reason = when {
-                attach -> "miui_focus_extras"
+                attach -> "focus_payload_extras"
                 native && capabilities.supportsNativeLiveUpdates -> "native_live_update"
                 native -> "fallback_progress"
                 proxy -> "miui_island_proxy"

@@ -54,7 +54,7 @@ object NativeNotificationFeatureBuilder {
         contentIntent: PendingIntent? = null,
         notificationKey: String? = null,
     ): Result {
-        if (focusPlan.attachMiuiFocusExtras || focusPlan.allowIslandProxy) {
+        if (focusPlan.attachFocusPayload || focusPlan.allowIslandProxy) {
             return Result.NONE
         }
 
