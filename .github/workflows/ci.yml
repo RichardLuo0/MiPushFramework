@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/resolve-ci-toolkit
         with:
-          ref: b2d1d58abfca674a60277ba302d06eae45da3ce4
+          ref: f96af187197c8f25dc050f4504779e8e4503d67c
       - name: Setup Android CI
         uses: ./.magisk-ci-toolkit/.github/actions/setup-android-ci
         with:
@@ -87,7 +87,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/resolve-ci-toolkit
         with:
-          ref: b2d1d58abfca674a60277ba302d06eae45da3ce4
+          ref: f96af187197c8f25dc050f4504779e8e4503d67c
       - name: Setup Android CI
         uses: ./.magisk-ci-toolkit/.github/actions/setup-android-ci
         with:
@@ -200,7 +200,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/resolve-ci-toolkit
         with:
-          ref: b2d1d58abfca674a60277ba302d06eae45da3ce4
+          ref: f96af187197c8f25dc050f4504779e8e4503d67c
       - name: Setup Android CI
         uses: ./.magisk-ci-toolkit/.github/actions/setup-android-ci
         with:
@@ -261,7 +261,7 @@ jobs:
         run: echo "MAGISK_BUILD_TIMESTAMP=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/resolve-ci-toolkit
         with:
-          ref: b2d1d58abfca674a60277ba302d06eae45da3ce4
+          ref: f96af187197c8f25dc050f4504779e8e4503d67c
       - name: Setup Android CI
         uses: ./.magisk-ci-toolkit/.github/actions/setup-android-ci
         with:
@@ -403,7 +403,7 @@ jobs:
     timeout-minutes: 45
     env:
       MAGISK_BUILD_TYPE: debug
-      MIPUSH_ZYGISK_REF: 68889f156c64417381e22ddfb006e71ad9e7a15f
+      MIPUSH_ZYGISK_REF: 05d7e907bad6bc3eb3df95c2cfc3ea73f43e72e1
     steps:
       - name: Configure GitLab submodule credentials
         env:
@@ -534,7 +534,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/resolve-ci-toolkit
         with:
-          ref: b2d1d58abfca674a60277ba302d06eae45da3ce4
+          ref: f96af187197c8f25dc050f4504779e8e4503d67c
       - name: Setup Android CI
         uses: ./.magisk-ci-toolkit/.github/actions/setup-android-ci
         with:

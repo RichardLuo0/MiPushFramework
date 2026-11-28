@@ -9,6 +9,8 @@ import android.content.Context
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.StatusBarNotification
 import android.view.View
 import java.util.Collections
@@ -20,12 +22,12 @@ import io.github.magisk317.xposed.logging.XLog
 import io.github.magisk317.mipush.hook.island.IslandDispatcher
 import io.github.magisk317.mipush.hook.island.IslandPreferences
 import io.github.magisk317.xposed.currentApplication
+import io.github.magisk317.xposed.callMethod
 import io.github.magisk317.xposed.findClass
 import io.github.magisk317.xposed.getHookObjectField
 import io.github.magisk317.xposed.hook
 import io.github.magisk317.xposed.hookAllMethods
 import io.github.magisk317.xposed.hookMethod
-import io.github.magisk317.xposed.setHookObjectField
 
 class HookSystemUI : BaseHook() {
     companion object {
@@ -44,6 +46,36 @@ class HookSystemUI : BaseHook() {
      */
     private val substitutedGlyphKeys: MutableMap<Any, Boolean> =
         Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+    private val observedEntries: MutableMap<Any, Boolean> =
+        Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var iconManagerInstance: Any? = null
+
+    private fun rememberObservedEntry(entry: Any) {
+        observedEntries[entry] = true
+    }
+
+    private fun refreshObservedIcons(packageName: String, userId: Int) {
+        val manager = iconManagerInstance ?: return
+        mainHandler.post {
+            val entries = synchronized(observedEntries) { observedEntries.keys.toList() }
+            entries.forEach { entry ->
+                val sbn = statusBarNotificationFromEntry(entry) ?: return@forEach
+                if (packageName.isNotBlank() && sbn.packageName != packageName) return@forEach
+                if (userId >= 0 && notificationUserId(sbn) != userId) return@forEach
+                try {
+                    manager.callMethod("updateIconsSafe", entry)
+                } catch (_: Throwable) {
+                    // A stale entry must not break the next refresh.
+                }
+            }
+        }
+    }
+
+
+    @Volatile
+    private var isAndroid17StatusBarDescriptorHooked: Boolean = false
 
     private val autogroupSummaryIconResolver: AutogroupSummaryIconResolver by lazy {
         AutogroupSummaryIconResolver(
@@ -64,12 +96,17 @@ class HookSystemUI : BaseHook() {
         // module ClassLoader (and its DEX mappings) is not pinned by the registered receiver.
         IslandDispatcher.unregister()
         autogroupSummaryIconResolver.clearAll()
+        StatusBarMonochromeIconPolicy.setIconRefreshCallback(null)
+        iconManagerInstance = null
+        synchronized(observedEntries) { observedEntries.clear() }
+        isAndroid17StatusBarDescriptorHooked = false
     }
 
     override fun onLoadPackage(param: LoadParam) {
         if (param.packageName != SYSTEMUI_PACKAGE) return
         val classLoader = param.classLoader
         XLog.i(TAG, "HookSystemUI.hook() called commit=${io.github.magisk317.mipush.common.BuildConfig.GIT_COMMIT}")
+        StatusBarMonochromeIconPolicy.setIconRefreshCallback(::refreshObservedIcons)
         MiuiHeaderAppIconHook().hook(classLoader)
         hookNativeCustomAppIcon(classLoader)
         hookAndroid17StatusBarIconDescriptor(classLoader)
@@ -119,17 +156,19 @@ class HookSystemUI : BaseHook() {
                             // MiPush-managed posts, and NO posted-glyph fallback — a miss must
                             // return null so the notification stays on SystemUI's native
                             // rendering (the white-block-free baseline) instead of being forced.
-                            StatusBarMonochromeIconPolicy.iconPackIconForPackageOrNull(
+                            StatusBarMonochromeIconPolicy.preferredMonochromeIconForPackageOrNull(
                                 context = context,
                                 packageName = owner,
+                                userId = userId,
                             )?.let {
                                 XLog.d(TAG, "status bar icon source=icon-pack owner=$owner")
                                 return it
                             }
                             if (owner != sbn.packageName) {
-                                StatusBarMonochromeIconPolicy.iconPackIconForPackageOrNull(
+                                StatusBarMonochromeIconPolicy.preferredMonochromeIconForPackageOrNull(
                                     context = context,
                                     packageName = sbn.packageName,
+                                    userId = userId,
                                 )?.let {
                                     XLog.d(TAG, "status bar icon source=icon-pack pkg=${sbn.packageName}")
                                     return it
@@ -261,6 +300,7 @@ class HookSystemUI : BaseHook() {
                         doAfter {
                             runCatching {
                                 val entry = args.firstOrNull() ?: return@runCatching
+                                rememberObservedEntry(entry)
                                 val sbn = statusBarNotificationFromEntry(entry) ?: return@runCatching
                                 val options = IslandPreferences.current()
                                 if (!SystemUiNotificationPolicy.isMonochromeTakeoverEnabled(
@@ -285,51 +325,58 @@ class HookSystemUI : BaseHook() {
                                     SystemUiNotificationPolicy.isSyntheticAutogroupSummaryNotification(
                                         notification?.flags ?: 0,
                                     )
-                                if (isSyntheticAutogroupSummary) {
-                                    val summaryContext = iconView.context
-                                    val summaryGlyphSafety = autogroupSummaryIconResolver.postedMonochromeGlyphSafety(
-                                        summaryContext,
-                                        notification?.smallIcon,
-                                    )
-                                    val childResolution = autogroupSummaryIconResolver.resolveChildGlyph(
-                                        entry = entry,
-                                        summarySbn = sbn,
-                                        context = summaryContext,
+                                // On Android 17, getIconDescriptor handles synthetic autogroup summary icons
+                                // and child monochrome inheritance at the descriptor level, allowing
+                                // StatusBarIconView to apply its standard scaling matrix. Applying the icon
+                                // here directly via setImageDrawable bypasses mIconScale and causes the icon
+                                // to render oversized in the status bar.
+                                if (!isAndroid17StatusBarDescriptorHooked) {
+                                    if (isSyntheticAutogroupSummary) {
+                                        val summaryContext = iconView.context
+                                        val summaryGlyphSafety = autogroupSummaryIconResolver.postedMonochromeGlyphSafety(
+                                            summaryContext,
+                                            notification?.smallIcon,
+                                        )
+                                        val childResolution = autogroupSummaryIconResolver.resolveChildGlyph(
+                                            entry = entry,
+                                            summarySbn = sbn,
+                                            context = summaryContext,
+                                            thirdPartyIconPack = options.thirdPartyIconPack,
+                                            systemAppIconPack = options.systemAppIconPack,
+                                        )
+                                        val replaceWithChildMonochrome =
+                                            SystemUiNotificationPolicy.shouldReplaceUnmanagedAutogroupSummaryWithChildMonochrome(
+                                                isSyntheticAutogroupSummary = true,
+                                                isMiPushManagedSummary = isMiPushManaged,
+                                                summaryGlyphStateKnown = summaryGlyphSafety != null,
+                                                summaryHasSafeOwnMonochromeGlyph = summaryGlyphSafety == true,
+                                                childStateKnown = childResolution.childStateKnown,
+                                                hasMonochromeChild = childResolution.hasMonochromeChild,
+                                                safeReplacementAvailable = childResolution.icon != null,
+                                            )
+                                        if (replaceWithChildMonochrome) {
+                                            val overrideKey = autogroupSummaryIconResolver.overrideKeyOrNull(sbn)
+                                            if (overrideKey != null && childResolution.icon != null) {
+                                                autogroupSummaryIconResolver.rememberOverride(
+                                                    overrideKey,
+                                                    childResolution.icon,
+                                                )
+                                            }
+                                        }
+                                        XLog.i(
+                                            TAG,
+                                            "autogroup summary glyph decision childrenKnown=${childResolution.childStateKnown} " +
+                                                "monoChild=${childResolution.hasMonochromeChild} " +
+                                                "source=${childResolution.source} replace=$replaceWithChildMonochrome",
+                                        )
+                                    }
+                                    autogroupSummaryIconResolver.applyFrameworkAutogroupSummaryIcon(
+                                        iconView = iconView,
+                                        sbn = sbn,
                                         thirdPartyIconPack = options.thirdPartyIconPack,
                                         systemAppIconPack = options.systemAppIconPack,
                                     )
-                                    val replaceWithChildMonochrome =
-                                        SystemUiNotificationPolicy.shouldReplaceUnmanagedAutogroupSummaryWithChildMonochrome(
-                                            isSyntheticAutogroupSummary = true,
-                                            isMiPushManagedSummary = isMiPushManaged,
-                                            summaryGlyphStateKnown = summaryGlyphSafety != null,
-                                            summaryHasSafeOwnMonochromeGlyph = summaryGlyphSafety == true,
-                                            childStateKnown = childResolution.childStateKnown,
-                                            hasMonochromeChild = childResolution.hasMonochromeChild,
-                                            safeReplacementAvailable = childResolution.icon != null,
-                                        )
-                                    if (replaceWithChildMonochrome) {
-                                        val overrideKey = autogroupSummaryIconResolver.overrideKeyOrNull(sbn)
-                                        if (overrideKey != null && childResolution.icon != null) {
-                                            autogroupSummaryIconResolver.rememberOverride(
-                                                overrideKey,
-                                                childResolution.icon,
-                                            )
-                                        }
-                                    }
-                                    XLog.i(
-                                        TAG,
-                                        "autogroup summary glyph decision childrenKnown=${childResolution.childStateKnown} " +
-                                            "monoChild=${childResolution.hasMonochromeChild} " +
-                                            "source=${childResolution.source} replace=$replaceWithChildMonochrome",
-                                    )
                                 }
-                                autogroupSummaryIconResolver.applyFrameworkAutogroupSummaryIcon(
-                                    iconView = iconView,
-                                    sbn = sbn,
-                                    thirdPartyIconPack = options.thirdPartyIconPack,
-                                    systemAppIconPack = options.systemAppIconPack,
-                                )
                                 val hasSubstitutedGlyph = hasSubstitutedStatusBarGlyph(
                                     descriptor = descriptor,
                                     notificationSmallIcon = notification?.smallIcon,
@@ -549,10 +596,17 @@ class HookSystemUI : BaseHook() {
             val entryClass = classLoader.findClass(
                 "com.android.systemui.statusbar.notification.collection.NotificationEntry",
             )
-            classLoader.findClass("com.android.systemui.statusbar.notification.icon.IconManager")
-                .hookMethod("getIconDescriptor", entryClass, Boolean::class.javaPrimitiveType!!) {
+            val iconManagerClass = classLoader.findClass(
+                "com.android.systemui.statusbar.notification.icon.IconManager",
+            )
+            // From this point on the descriptor path is the authoritative scaling path. If the
+            // runtime hook itself fails, keep native SystemUI rendering rather than applying a
+            // raw ImageView drawable that bypasses StatusBarIconView.mIconScale.
+            iconManagerClass.hookMethod("getIconDescriptor", entryClass, Boolean::class.javaPrimitiveType!!) {
                     doAfter {
                         val entry = args.getOrNull(0) ?: return@doAfter
+                        iconManagerInstance = thisObject
+                        rememberObservedEntry(entry)
                         val sbn = statusBarNotificationFromEntry(entry) ?: return@doAfter
                         val notification = sbn.notification ?: return@doAfter
                         val isSyntheticAutogroupSummary =
@@ -578,13 +632,15 @@ class HookSystemUI : BaseHook() {
                             val (iconType, resId, resPackage) = readIconResourceFields(notification.smallIcon)
                             var summaryGlyphSafety: Boolean? = null
                             fun iconPackIcon(): Icon? {
-                                return StatusBarMonochromeIconPolicy.iconPackIconForPackageOrNull(
+                                return StatusBarMonochromeIconPolicy.preferredMonochromeIconForPackageOrNull(
                                     context = systemUiContext,
                                     packageName = owner,
+                                    userId = userId,
                                 ) ?: if (owner != sbn.packageName) {
-                                    StatusBarMonochromeIconPolicy.iconPackIconForPackageOrNull(
+                                    StatusBarMonochromeIconPolicy.preferredMonochromeIconForPackageOrNull(
                                         context = systemUiContext,
                                         packageName = sbn.packageName,
+                                        userId = userId,
                                     )
                                 } else {
                                     null
@@ -618,7 +674,7 @@ class HookSystemUI : BaseHook() {
                                         descriptor = descriptor,
                                         substituted = true,
                                     )
-                                    setHookObjectField(descriptor, "icon", summaryIcon)
+                                    replaceStatusBarDescriptorIcon(descriptor, summaryIcon)
                                     XLog.d(
                                         TAG,
                                         "status bar icon source=autogroup owner=$owner " +
@@ -642,7 +698,7 @@ class HookSystemUI : BaseHook() {
                                         )
                                     if (summaryGlyphSafety == true && shouldInspectSummaryGlyph) {
                                         val postedGlyph = notification.smallIcon ?: return@runCatching
-                                        setHookObjectField(descriptor, "icon", postedGlyph)
+                                        replaceStatusBarDescriptorIcon(descriptor, postedGlyph)
                                         markSubstitutedStatusBarGlyph(
                                             entry = entry,
                                             descriptor = descriptor,
@@ -675,7 +731,7 @@ class HookSystemUI : BaseHook() {
                                         if (shouldUseChildGlyph) {
                                             val childIcon = childResolution.icon ?: return@runCatching
                                             val summaryKey = autogroupSummaryIconResolver.overrideKeyOrNull(sbn) ?: return@runCatching
-                                            setHookObjectField(descriptor, "icon", childIcon)
+                                            replaceStatusBarDescriptorIcon(descriptor, childIcon)
                                             autogroupSummaryIconResolver.rememberOverride(summaryKey, childIcon)
                                             markSubstitutedStatusBarGlyph(
                                                 entry = entry,
@@ -694,7 +750,7 @@ class HookSystemUI : BaseHook() {
                                         val cachedGroupGlyph = sbn.groupKey?.takeIf { it.isNotBlank() }
                                             ?.let { autogroupSummaryIconResolver.groupGlyphOrNull(it) }
                                         if (cachedGroupGlyph != null) {
-                                            setHookObjectField(descriptor, "icon", cachedGroupGlyph)
+                                            replaceStatusBarDescriptorIcon(descriptor, cachedGroupGlyph)
                                             markSubstitutedStatusBarGlyph(
                                                 entry = entry,
                                                 descriptor = descriptor,
@@ -729,14 +785,38 @@ class HookSystemUI : BaseHook() {
                                 // is unsafe: preserve the established pack-asset behavior here.
                                 StatusBarMonochromeIconPolicy.statusSafeGlyphOrNull(systemUiContext, it) ?: it
                             } else null
-                            val silhouette = if (packIcon == null && isMiPushManaged &&
-                                !options.colorStatusBarIcon
-                            ) {
+                            val shouldUseSilhouette = SystemUiNotificationPolicy
+                                .shouldUseSafeSilhouetteFallback(
+                                    monochromeEnabled = !options.colorStatusBarIcon,
+                                    isSyntheticAutogroupSummary = isSyntheticAutogroupSummary,
+                                    isMiPushManaged = isMiPushManaged,
+                                    attemptsIconPack = attemptsIconPack,
+                                    iconPackHit = packIcon != null,
+                                    iconType = iconType,
+                                    resId = resId,
+                                    resPackage = resPackage,
+                                    ownerPackage = owner,
+                                    uid = sbn.uid,
+                                    isSystemApp = isSystemApplication(systemUiContext, sbn.packageName),
+                                    postedGlyphIsGrayscale = !isMiPushManaged &&
+                                        isPositivelyGrayscaleSmallIcon(systemUiContext, notification.smallIcon),
+                                )
+                            val silhouette = if (shouldUseSilhouette) {
                                 monochromeSilhouette()
                             } else {
                                 null
                             }
-                            val icon = packIcon ?: silhouette
+                            val icon = packIcon ?: silhouette ?: if (
+                                isMiPushManaged && iconType == SystemUiNotificationPolicy.ICON_TYPE_BITMAP
+                            ) {
+                                XLog.i(
+                                    TAG,
+                                    "status bar icon source=framework-fallback pkg=${sbn.packageName}",
+                                )
+                                StatusBarMonochromeIconPolicy.frameworkAndroidLogoIconOrNull()
+                            } else {
+                                null
+                            }
                             val smallIconResName = smallIconResourceName(
                                 systemUiContext,
                                 iconType,
@@ -775,7 +855,7 @@ class HookSystemUI : BaseHook() {
                                     descriptor = descriptor,
                                     substituted = true,
                                 )
-                                setHookObjectField(descriptor, "icon", restoredGlyph)
+                                replaceStatusBarDescriptorIcon(descriptor, restoredGlyph)
                                 XLog.i(
                                     TAG,
                                     "descriptor restored pkg=${sbn.packageName} " +
@@ -788,7 +868,7 @@ class HookSystemUI : BaseHook() {
                                 descriptor = descriptor,
                                 substituted = true,
                             )
-                            setHookObjectField(descriptor, "icon", icon)
+                            replaceStatusBarDescriptorIcon(descriptor, icon)
                             sbn.groupKey?.takeIf { it.isNotBlank() }?.let { groupKey ->
                                 autogroupSummaryIconResolver.rememberGroupGlyph(groupKey, icon)
                             }
@@ -797,9 +877,10 @@ class HookSystemUI : BaseHook() {
                         }
                     }
                 }
+            isAndroid17StatusBarDescriptorHooked = true
             XLog.i(TAG, "hooked IconManager.getIconDescriptor for Android 17 monochrome")
         }.onFailure {
-            XLog.e(TAG, "Failed to hook Android 17 IconManager.getIconDescriptor", it)
+            XLog.e(TAG, "Failed to hook Android 17 IconManager.getIconDescriptor; preserving native rendering", it)
         }
     }
 
