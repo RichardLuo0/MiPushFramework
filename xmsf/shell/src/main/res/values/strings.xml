@@ -363,11 +363,9 @@ This could be the application doing a reverse registration, or the registration 
     <string name="app_detail_block">Block this app</string>
     <string name="app_detail_block_summary">Block all push messages, registrations, and event records for this app.</string>
     <string name="app_detail_island_controls">Island &amp; focus display</string>
-    <string name="app_detail_island_controls_summary">Configure MiPush island and focus payload generation for this app.</string>
+    <string name="app_detail_island_controls_summary">Configure MiPush island payload generation for this app.</string>
     <string name="app_detail_island_enabled">Enable Super Island</string>
     <string name="app_detail_island_enabled_summary">Allow MiPushFramework to generate Super Island payloads for this app.</string>
-    <string name="app_detail_island_focus_notification">Enable focus notification</string>
-    <string name="app_detail_island_focus_notification_summary">Allow generated focus parameters and SystemUI island injection for this app.</string>
     <string name="overview_app_stats_title">Application stats</string>
     <string name="overview_runtime_title">Runtime status</string>
     <string name="overview_project_title">Project actions</string>

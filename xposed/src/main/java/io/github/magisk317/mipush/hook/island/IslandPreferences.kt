@@ -28,7 +28,6 @@ import io.github.magisk317.mipush.common.SYSTEM_APP_ICON_PACK_KEY
 import io.github.magisk317.mipush.common.THIRD_PARTY_ICON_PACK_KEY
 import io.github.magisk317.mipush.common.DUAL_APP_ENABLED_KEY
 import io.github.magisk317.mipush.common.NOTIFICATION_COUNT_LIMIT_EXEMPT_KEY
-import io.github.magisk317.mipush.common.NATIVE_LIVE_UPDATE_ENABLED_KEY
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_PACKAGE
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_USER_ID
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_KEY
@@ -58,7 +57,6 @@ object IslandPreferences {
         SYSTEM_APP_ICON_PACK_KEY,
         DUAL_APP_ENABLED_KEY,
         NOTIFICATION_COUNT_LIMIT_EXEMPT_KEY,
-        NATIVE_LIVE_UPDATE_ENABLED_KEY,
     )
 
     @Volatile
@@ -97,7 +95,6 @@ object IslandPreferences {
         val normalizedUserId = userId?.takeIf { it >= 0 } ?: return options.copy(
             enabled = false,
             focusNotification = false,
-            nativeLiveUpdateEnabled = false,
         )
         val key = PackageKey(normalizedUserId, pkg)
         val cached = packageOptions[key]
@@ -268,9 +265,7 @@ object IslandPreferences {
                         val changedUser = intent?.getIntExtra(ACTION_PREF_CHANGED_USER_ID, -1) ?: -1
                         val changedKey = intent?.getStringExtra(ACTION_PREF_CHANGED_KEY)
                         if (!changedPackage.isNullOrBlank() && changedUser >= 0) {
-                            if (changedKey == null || changedKey == "*" ||
-                                changedKey == NATIVE_LIVE_UPDATE_ENABLED_KEY
-                            ) {
+                            if (changedKey == null || changedKey == "*") {
                                 invalidatePackage(changedPackage, changedUser)
                             }
                         } else {
@@ -422,7 +417,6 @@ object IslandPreferences {
             showOriginalNotification = !islandEnabled ||
                 values.booleanValue(ISLAND_PREF_SHOW_ORIGINAL_NOTIFICATION, true),
             focusNotification = values.booleanValue(ISLAND_PREF_FOCUS_NOTIF, false),
-            nativeLiveUpdateEnabled = values.booleanValue(NATIVE_LIVE_UPDATE_ENABLED_KEY, false),
             colorStatusBarIcon = values.booleanValue(COLOR_STATUS_BAR_ICON_KEY, false),
             monochromeShadeIcon = values.booleanValue(MONOCHROME_SHADE_ICON_KEY, false),
             thirdPartyIconPack = values.booleanValue(THIRD_PARTY_ICON_PACK_KEY, true),

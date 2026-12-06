@@ -19,23 +19,8 @@ class ApplicationInfoStatePolicyTest {
 
         assertTrue(controls.recentActivityEnabled)
         assertTrue(controls.islandEnabled)
-        assertTrue(controls.islandFocusEnabled)
         assertTrue(controls.clickFallbackEnabled)
         assertTrue(controls.suppressWhenDisabled)
-    }
-
-    @Test
-    fun `native live update is independent of the island switch and preserved while blocked`() {
-        val info = app(islandEnabled = false, nativeLiveUpdateEnabled = true)
-        val blocked = ApplicationInfoStatePolicy.withBlocked(info, blocked = true)
-        val unblocked = ApplicationInfoStatePolicy.withBlocked(blocked, blocked = false)
-
-        assertTrue(blocked.nativeLiveUpdateEnabled)
-        assertTrue(unblocked.nativeLiveUpdateEnabled)
-        assertNull(ApplicationInfoStatePolicy.withNativeLiveUpdateEnabled(blocked, false))
-        val disabled = ApplicationInfoStatePolicy.withNativeLiveUpdateEnabled(unblocked, false)
-        requireNotNull(disabled)
-        assertFalse(disabled.nativeLiveUpdateEnabled)
     }
 
     @Test
@@ -43,43 +28,23 @@ class ApplicationInfoStatePolicyTest {
         val info = app(
             blocked = true,
             islandEnabled = true,
-            islandFocusNotification = true,
         )
 
         val controls = ApplicationInfoStatePolicy.controls(info)
 
         assertFalse(controls.recentActivityEnabled)
         assertFalse(controls.islandEnabled)
-        assertFalse(controls.islandFocusEnabled)
         assertFalse(controls.clickFallbackEnabled)
         assertFalse(controls.suppressWhenDisabled)
-        assertFalse(controls.nativeLiveUpdateEnabled)
         assertNull(ApplicationInfoStatePolicy.withIslandEnabled(info, enabled = true))
-        assertNull(ApplicationInfoStatePolicy.withIslandFocusEnabled(info, enabled = true))
         assertNull(ApplicationInfoStatePolicy.withClickFallbackEnabled(info, enabled = true))
         assertNull(ApplicationInfoStatePolicy.withSuppressWhenDisabled(info, enabled = true))
-        assertNull(ApplicationInfoStatePolicy.withNativeLiveUpdateEnabled(info, enabled = true))
-    }
-
-    @Test
-    fun `native live update control is per app and only gated by block state`() {
-        val enabled = app(nativeLiveUpdateEnabled = false)
-        val updated = ApplicationInfoStatePolicy.withNativeLiveUpdateEnabled(enabled, true)
-        requireNotNull(updated)
-        assertTrue(updated.nativeLiveUpdateEnabled)
-        assertNull(
-            ApplicationInfoStatePolicy.withNativeLiveUpdateEnabled(
-                app(blocked = true),
-                true,
-            ),
-        )
     }
 
     @Test
     fun `blocking suspends controls and unblocking preserves notification preferences`() {
         val enabled = app(
             islandEnabled = true,
-            islandFocusNotification = true,
             clickFallbackEnabled = true,
             suppressWhenDisabled = true,
         ).copy(countLimitExempt = true)
@@ -89,39 +54,11 @@ class ApplicationInfoStatePolicyTest {
 
         assertTrue(blocked.blocked)
         assertTrue(blocked.islandEnabled)
-        assertTrue(blocked.islandFocusNotification)
         assertTrue(blocked.clickFallbackEnabled)
         assertTrue(blocked.suppressWhenDisabled)
         assertTrue(blocked.countLimitExempt)
         assertFalse(ApplicationInfoStatePolicy.controls(blocked).islandEnabled)
         assertEquals(enabled, unblocked)
-    }
-
-    @Test
-    fun `turning island off also clears focus notification`() {
-        val info = app(
-            islandEnabled = true,
-            islandFocusNotification = true,
-        )
-
-        val updated = ApplicationInfoStatePolicy.withIslandEnabled(info, enabled = false)
-
-        requireNotNull(updated)
-        assertFalse(updated.islandEnabled)
-        assertFalse(updated.islandFocusNotification)
-    }
-
-    @Test
-    fun `focus cannot be enabled until island is enabled`() {
-        val disabled = app(islandEnabled = false)
-        assertNull(ApplicationInfoStatePolicy.withIslandFocusEnabled(disabled, enabled = true))
-
-        val enabled = ApplicationInfoStatePolicy.withIslandEnabled(disabled, enabled = true)
-        requireNotNull(enabled)
-        val focused = ApplicationInfoStatePolicy.withIslandFocusEnabled(enabled, enabled = true)
-
-        requireNotNull(focused)
-        assertEquals(true, focused.islandFocusNotification)
     }
 
     @Test
@@ -156,14 +93,13 @@ class ApplicationInfoStatePolicyTest {
 
     @Test
     fun `unregister marks unregistered and links the block`() {
-        val info = app(islandEnabled = true, islandFocusNotification = true, clickFallbackEnabled = true)
+        val info = app(islandEnabled = true, clickFallbackEnabled = true)
 
         val result = ApplicationInfoStatePolicy.withUnregistered(info)
 
         assertEquals(ManagerApplication.RegisteredType.UNREGISTERED, result.registeredType)
         assertTrue(result.blocked)
         assertTrue(result.islandEnabled)
-        assertTrue(result.islandFocusNotification)
         assertTrue(result.clickFallbackEnabled)
         assertFalse(result.suppressWhenDisabled)
     }
@@ -172,16 +108,12 @@ class ApplicationInfoStatePolicyTest {
         packageName: String = "com.example.app",
         blocked: Boolean = false,
         islandEnabled: Boolean = false,
-        islandFocusNotification: Boolean = false,
-        nativeLiveUpdateEnabled: Boolean = false,
         clickFallbackEnabled: Boolean = false,
         suppressWhenDisabled: Boolean = false,
     ) = ManagerApplication(
         packageName = packageName,
         blocked = blocked,
         islandEnabled = islandEnabled,
-        islandFocusNotification = islandFocusNotification,
-        nativeLiveUpdateEnabled = nativeLiveUpdateEnabled,
         clickFallbackEnabled = clickFallbackEnabled,
         suppressWhenDisabled = suppressWhenDisabled,
     )

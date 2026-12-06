@@ -14,42 +14,10 @@ class IslandOptionsSnapshotReaderPolicyTest {
     }
 
     @Test
-    fun `native live update is per-app opt in and does not inherit global settings`() {
-        assertTrue(
-            IslandOptionsSnapshotReader.merge(
-                settings(),
-                appEnabled = null,
-                appFocusNotification = null,
-                appNativeLiveUpdateEnabled = true,
-                packageScoped = true,
-            ).options.nativeLiveUpdateEnabled,
-        )
-        assertFalse(
-            IslandOptionsSnapshotReader.merge(
-                settings(),
-                appEnabled = null,
-                appFocusNotification = null,
-                appNativeLiveUpdateEnabled = null,
-                packageScoped = true,
-            ).options.nativeLiveUpdateEnabled,
-        )
-        assertFalse(
-            IslandOptionsSnapshotReader.merge(
-                settings(),
-                appEnabled = null,
-                appFocusNotification = null,
-                appNativeLiveUpdateEnabled = true,
-                packageScoped = false,
-            ).options.nativeLiveUpdateEnabled,
-        )
-    }
-
-    @Test
     fun `merge preserves global options and clamps timeout`() {
         val snapshot = IslandOptionsSnapshotReader.merge(
             settings = settings(timeoutSecs = 0),
             appEnabled = null,
-            appFocusNotification = null,
         )
 
         assertEquals(1, snapshot.options.timeoutSecs)
@@ -61,35 +29,31 @@ class IslandOptionsSnapshotReaderPolicyTest {
             IslandOptionsSnapshotReader.merge(
                 settings = settings(enabled = true),
                 appEnabled = false,
-                appFocusNotification = null,
             ).options.enabled,
         )
         assertFalse(
             IslandOptionsSnapshotReader.merge(
                 settings = settings(enabled = false),
                 appEnabled = true,
-                appFocusNotification = null,
             ).options.enabled,
         )
     }
 
     @Test
-    fun `package-scoped focus requires both global and per-app settings`() {
-        val allowed = IslandOptionsSnapshotReader.merge(
+    fun `focus snapshot follows the global authorization switch`() {
+        val enabled = IslandOptionsSnapshotReader.merge(
             settings = settings(focusNotification = true),
             appEnabled = null,
-            appFocusNotification = true,
             packageScoped = true,
         )
-        val denied = IslandOptionsSnapshotReader.merge(
-            settings = settings(focusNotification = true),
+        val disabled = IslandOptionsSnapshotReader.merge(
+            settings = settings(focusNotification = false),
             appEnabled = null,
-            appFocusNotification = false,
             packageScoped = true,
         )
 
-        assertTrue(allowed.options.focusNotification)
-        assertFalse(denied.options.focusNotification)
+        assertTrue(enabled.options.focusNotification)
+        assertFalse(disabled.options.focusNotification)
     }
 
     @Test
@@ -97,7 +61,6 @@ class IslandOptionsSnapshotReaderPolicyTest {
         val snapshot = IslandOptionsSnapshotReader.merge(
             settings = settings(focusNotification = true),
             appEnabled = null,
-            appFocusNotification = null,
             packageScoped = false,
         )
 
@@ -139,7 +102,6 @@ class IslandOptionsSnapshotReaderPolicyTest {
         val snapshot = IslandOptionsSnapshotReader.merge(
             settings = settings(enabled = false, showOriginalNotification = false),
             appEnabled = null,
-            appFocusNotification = null,
         )
         assertTrue(snapshot.options.showOriginalNotification) {
             "island disabled must treat showOriginalNotification as true so the original is preserved"
@@ -152,14 +114,12 @@ class IslandOptionsSnapshotReaderPolicyTest {
             IslandOptionsSnapshotReader.merge(
                 settings = settings(enabled = true, showOriginalNotification = false),
                 appEnabled = null,
-                appFocusNotification = null,
             ).options.showOriginalNotification,
         )
         assertTrue(
             IslandOptionsSnapshotReader.merge(
                 settings = settings(enabled = true, showOriginalNotification = true),
                 appEnabled = null,
-                appFocusNotification = null,
             ).options.showOriginalNotification,
         )
     }

@@ -32,7 +32,7 @@ class ManagerContractValidationCoreTest {
     }
 
     @Test
-    fun `application settings and native live update writes require an explicit user`() {
+    fun `application settings writes require an explicit user`() {
         val update = WriteRequestValidationInput(
             schemaVersion = 1,
             requestId = "request",
@@ -43,15 +43,10 @@ class ManagerContractValidationCoreTest {
             userId = -1,
             argumentLength = 0,
         )
-        val nativeLiveUpdate = update.copy(operation = "set_native_live_update")
 
         assertEquals(
             "invalid_write_user_id",
             ManagerContractValidationCore.validateWriteRequest(update),
-        )
-        assertEquals(
-            "invalid_write_user_id",
-            ManagerContractValidationCore.validateWriteRequest(nativeLiveUpdate),
         )
     }
 

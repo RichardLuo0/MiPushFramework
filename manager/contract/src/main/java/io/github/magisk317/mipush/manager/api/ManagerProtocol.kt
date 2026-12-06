@@ -103,7 +103,6 @@ object ManagerProtocol {
     const val WRITE_DETAIL_DUAL_APP_INSTALLED = "dual_app_installed"
     const val WRITE_DETAIL_DUAL_APP_NOT_INSTALLED = "dual_app_not_installed"
     const val WRITE_OP_UPDATE_APPLICATION = "update_application"
-    const val WRITE_OP_SET_NATIVE_LIVE_UPDATE = "set_native_live_update"
     const val WRITE_OP_LAUNCH_TARGET_FORCE_REGISTER = "launch_target_force_register"
     const val WRITE_OP_UNREGISTER_APPLICATION = "unregister_application"
     const val WRITE_OP_SET_REGISTRATION_POLICY = "set_registration_policy"

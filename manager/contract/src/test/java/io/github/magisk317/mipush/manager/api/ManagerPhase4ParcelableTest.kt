@@ -104,44 +104,4 @@ class ManagerPhase4ParcelableTest {
         )
     }
 
-    @Test
-    fun `native live update toggle is a user scoped application write`() {
-        val base = ManagerWriteRequestDto(
-            requestId = "native-live-update",
-            operation = ManagerProtocol.WRITE_OP_SET_NATIVE_LIVE_UPDATE,
-            packageName = "com.example.app",
-            userId = 7,
-            booleanArgument = true,
-        )
-        assertEquals(null, ManagerProtocol.validateWriteRequest(base))
-        assertEquals(
-            "invalid_write_user_id",
-            ManagerProtocol.validateWriteRequest(base.copy(userId = -1)),
-        )
-        assertEquals(
-            "write_package_name_required",
-            ManagerProtocol.validateWriteRequest(base.copy(packageName = "")),
-        )
-    }
-
-    @Test
-    fun `native live update write requires target package and user scope`() {
-        val base = ManagerWriteRequestDto(
-            requestId = "live-update",
-            operation = ManagerProtocol.WRITE_OP_SET_NATIVE_LIVE_UPDATE,
-            packageName = "com.example.app",
-            userId = 999,
-            booleanArgument = true,
-        )
-        assertEquals(null, ManagerProtocol.validateWriteRequest(base))
-        assertEquals(
-            "invalid_write_user_id",
-            ManagerProtocol.validateWriteRequest(base.copy(userId = -1)),
-        )
-        assertEquals(
-            "write_package_name_required",
-            ManagerProtocol.validateWriteRequest(base.copy(packageName = "")),
-        )
-    }
-
 }

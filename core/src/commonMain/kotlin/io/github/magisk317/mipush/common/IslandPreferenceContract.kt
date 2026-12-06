@@ -16,7 +16,6 @@ const val ISLAND_PREF_SHOW_NOTIFICATION = io.github.magisk317.mipush.common.isla
 const val ISLAND_PREF_SHOW_ORIGINAL_NOTIFICATION =
     io.github.magisk317.mipush.common.island.ISLAND_PREF_SHOW_ORIGINAL_NOTIFICATION
 const val ISLAND_PREF_FOCUS_NOTIF = io.github.magisk317.mipush.common.island.ISLAND_PREF_FOCUS_NOTIF
-const val NATIVE_LIVE_UPDATE_ENABLED_KEY = io.github.magisk317.mipush.common.island.NATIVE_LIVE_UPDATE_ENABLED_KEY
 const val ACTION_PREF_CHANGED_PACKAGE = io.github.magisk317.mipush.common.island.ACTION_PREF_CHANGED_PACKAGE
 const val ACTION_PREF_CHANGED_USER_ID = io.github.magisk317.mipush.common.island.ACTION_PREF_CHANGED_USER_ID
 const val ACTION_PREF_CHANGED_KEY = io.github.magisk317.mipush.common.island.ACTION_PREF_CHANGED_KEY

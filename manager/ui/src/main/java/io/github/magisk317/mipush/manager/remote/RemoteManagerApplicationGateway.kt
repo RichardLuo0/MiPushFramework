@@ -86,24 +86,6 @@ class RemoteManagerApplicationGateway(
         )
     }
 
-    override suspend fun updateNativeLiveUpdateEnabled(
-        context: Context,
-        packageName: String,
-        userId: Int,
-        enabled: Boolean,
-    ) {
-        RemoteWriteSupport.requireSuccess(
-            result = RemoteWriteSupport.execute(
-                client = client,
-                operation = ManagerProtocol.WRITE_OP_SET_NATIVE_LIVE_UPDATE,
-                packageName = packageName,
-                userId = userId,
-                booleanArgument = enabled,
-            ),
-            operation = ManagerProtocol.WRITE_OP_SET_NATIVE_LIVE_UPDATE,
-        )
-    }
-
     override suspend fun getDiagnostics(
         packageName: String,
         registeredType: Int,

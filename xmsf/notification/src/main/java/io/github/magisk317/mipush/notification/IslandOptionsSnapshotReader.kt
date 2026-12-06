@@ -80,8 +80,6 @@ object IslandOptionsSnapshotReader {
             merge(
                 settings = settings,
                 appEnabled = packageSettings?.enabled,
-                appFocusNotification = packageSettings?.focusNotification,
-                appNativeLiveUpdateEnabled = packageSettings?.nativeLiveUpdateEnabled,
                 appCountLimitExempt = packageSettings?.countLimitExempt,
                 packageScoped = normalizedPackage != null,
             )
@@ -116,10 +114,8 @@ object IslandOptionsSnapshotReader {
     internal fun merge(
         settings: IslandSettingsSnapshot,
         appEnabled: Boolean?,
-        appFocusNotification: Boolean?,
-        appNativeLiveUpdateEnabled: Boolean? = null,
         appCountLimitExempt: Boolean? = null,
-        packageScoped: Boolean = appFocusNotification != null,
+        packageScoped: Boolean = appEnabled != null,
     ): IslandOptionsSnapshot {
         // The island is considered available only when the global switch is on AND the package is
         // not opted out. When it is unavailable, the "show original notification" sub-option must
@@ -135,11 +131,9 @@ object IslandOptionsSnapshotReader {
                 enableFloat = settings.enableFloat,
                 showNotification = settings.showNotification,
                 showOriginalNotification = !islandEnabled || settings.showOriginalNotification,
-                // The global snapshot drives SystemUI's authorization bypass. Only a package-scoped
-                // read needs the registered-app focus opt-in to narrow generated payloads.
-                focusNotification = settings.focusNotification &&
-                    (!packageScoped || appFocusNotification == true),
-                nativeLiveUpdateEnabled = packageScoped && appNativeLiveUpdateEnabled == true,
+                // The global snapshot drives SystemUI's authorization bypass. Focus payloads
+                // already configured in the push payload are forwarded regardless of this flag.
+                focusNotification = settings.focusNotification,
                 colorStatusBarIcon = settings.colorStatusBarIcon,
                 monochromeShadeIcon = settings.monochromeShadeIcon,
                 thirdPartyIconPack = settings.thirdPartyIconPack,

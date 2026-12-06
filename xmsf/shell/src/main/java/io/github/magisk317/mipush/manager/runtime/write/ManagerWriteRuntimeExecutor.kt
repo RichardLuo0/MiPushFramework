@@ -11,7 +11,6 @@ import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_KEY
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_PACKAGE
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_USER_ID
-import io.github.magisk317.mipush.common.NATIVE_LIVE_UPDATE_ENABLED_KEY
 import io.github.magisk317.mipush.common.SYSTEM_APP_ICON_PACK_KEY
 import io.github.magisk317.mipush.common.THIRD_PARTY_ICON_PACK_KEY
 import io.github.magisk317.mipush.common.COLOR_STATUS_BAR_ICON_KEY
@@ -177,7 +176,6 @@ class ManagerWriteRuntimeExecutor(
     private suspend fun dispatch(request: ManagerWriteRequestDto): ManagerWriteResultDto =
         when (request.operation) {
             ManagerProtocol.WRITE_OP_UPDATE_APPLICATION -> updateApplication(request)
-            ManagerProtocol.WRITE_OP_SET_NATIVE_LIVE_UPDATE -> setNativeLiveUpdate(request)
             ManagerProtocol.WRITE_OP_LAUNCH_TARGET_FORCE_REGISTER -> launchTargetAppAndForceRegister(request)
             ManagerProtocol.WRITE_OP_UNREGISTER_APPLICATION -> unregisterApplication(request)
             ManagerProtocol.WRITE_OP_SET_REGISTRATION_POLICY -> setRegistrationPolicy(request)
@@ -338,30 +336,6 @@ class ManagerWriteRuntimeExecutor(
         )
         applicationGateway.updateApplication(updated)
         return success(request.requestId, "application_updated")
-    }
-
-    private suspend fun setNativeLiveUpdate(request: ManagerWriteRequestDto): ManagerWriteResultDto {
-        val packageName = request.packageName
-        if (packageName.isBlank()) return failed(request.requestId, "missing_package_name")
-        val runtimeUserId = Utils.requireValidUserId(Utils.myUserId())
-        if (request.userId != runtimeUserId) {
-            return failed(request.requestId, "application_user_mismatch")
-        }
-        val changed = PackageRegistrationGuard.withPackage(packageName, runtimeUserId) {
-            RegisteredApplicationDb.setNativeLiveUpdateEnabled(
-                pkg = packageName,
-                enabled = request.booleanArgument,
-                requestedUserId = runtimeUserId,
-            )
-        }
-        if (!changed) return failed(request.requestId, "application_not_found")
-        context.sendBroadcast(
-            Intent(ACTION_PREF_CHANGED)
-                .putExtra(ACTION_PREF_CHANGED_PACKAGE, packageName)
-                .putExtra(ACTION_PREF_CHANGED_USER_ID, runtimeUserId)
-                .putExtra(ACTION_PREF_CHANGED_KEY, NATIVE_LIVE_UPDATE_ENABLED_KEY),
-        )
-        return success(request.requestId, "native_live_update_updated")
     }
 
     private suspend fun launchTargetAppAndForceRegister(

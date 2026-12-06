@@ -15,7 +15,6 @@ import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_USER_ID
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_KEY
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_PACKAGE
 import io.github.magisk317.mipush.common.ACTION_PREF_CHANGED_USER_ID
-import io.github.magisk317.mipush.common.NATIVE_LIVE_UPDATE_ENABLED_KEY
 import io.github.magisk317.mipush.common.Constants
 import io.github.magisk317.mipush.manager.application.ManagerApplication
 import io.github.magisk317.mipush.manager.application.ManagerApplicationDiagnostics
@@ -208,34 +207,6 @@ class XmsfManagerApplicationGateway : ManagerApplicationGateway {
                     source = RegistrationStateStore.Source.LOCAL_PROBE,
                 )
             }
-        }
-    }
-
-    override suspend fun updateNativeLiveUpdateEnabled(
-        context: Context,
-        packageName: String,
-        userId: Int,
-        enabled: Boolean,
-    ) {
-        val requestedUserId = Utils.requireValidUserId(userId)
-        val currentUserId = Utils.requireValidUserId(Utils.myUserId())
-        require(requestedUserId == currentUserId) {
-            "Application update user does not match the runtime user"
-        }
-        PackageRegistrationGuard.withPackage(packageName, requestedUserId) {
-            check(
-                RegisteredApplicationDb.setNativeLiveUpdateEnabled(
-                    pkg = packageName,
-                    enabled = enabled,
-                    requestedUserId = requestedUserId,
-                ),
-            ) { "Registered application setting was not updated" }
-            context.sendBroadcast(
-                Intent(ACTION_PREF_CHANGED)
-                    .putExtra(ACTION_PREF_CHANGED_PACKAGE, packageName)
-                    .putExtra(ACTION_PREF_CHANGED_USER_ID, requestedUserId)
-                    .putExtra(ACTION_PREF_CHANGED_KEY, NATIVE_LIVE_UPDATE_ENABLED_KEY),
-            )
         }
     }
 

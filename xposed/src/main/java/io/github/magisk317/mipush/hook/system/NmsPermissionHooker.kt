@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Process
 import io.github.magisk317.mipush.common.ANDROID_PACKAGE_NAME
 import io.github.magisk317.mipush.common.XMSF_PACKAGE_NAME
-import io.github.magisk317.mipush.hook.island.IslandPreferences
 import io.github.magisk317.mipush.common.logging.LogRoute
 import io.github.magisk317.xposed.logging.XLog
 import io.github.magisk317.xposed.logging.FixedWindowLogLimiter
@@ -165,42 +164,6 @@ object NmsPermissionHooker {
     private fun getContext(): Context = currentApplication()
         ?: throw IllegalStateException("currentApplication unavailable")
 
-    private fun rewriteNativeFocusNotification(param: MethodHookParam) {
-        val packageName = param.args.getOrNull(0) as? String ?: return
-        val opPackageName = param.args.getOrNull(1) as? String ?: return
-        val notification = param.args.getOrNull(4) as? Notification ?: return
-        val userId = param.args.getOrNull(5) as? Int ?: return
-        val callingUid = Binder.getCallingUid()
-        val context = runCatching { getContext() }.getOrNull() ?: return
-        val options = IslandPreferences.current(packageName, userId)
-        val result = NativeFocusNotificationRewriter.rewrite(
-            NativeFocusNotificationRewriter.RewriteInput(
-                packageName = packageName,
-                opPackageName = opPackageName,
-                userId = userId,
-                callingUid = callingUid,
-                notification = notification,
-                enabled = options.nativeLiveUpdateEnabled,
-                isMiui = NativeFocusNotificationRewriter.isMiuiBuild(),
-                supportsLiveUpdates = NativeFocusNotificationRewriter.supportsLiveUpdates(),
-                context = context,
-            ),
-        )
-        result.notification?.let { rewritten ->
-            param.args[4] = rewritten
-            // Rate limited: progress-style apps update the same id frequently. The message
-            // carries no package name or notification content, only the decision reason.
-            if (debugLimiter.tryAcquire("native_focus_rewritten", android.os.SystemClock.elapsedRealtime()).allowed) {
-                XLog.i(
-                    tag = "NativeFocusLiveUpdate",
-                    route = LogRoute.NMS_HOOK.id,
-                    message = "rewrote focus notification user=$userId reason=${result.reason} " +
-                        "promotionToken=${result.promotionTokenIssued}",
-                )
-            }
-        }
-    }
-
     /**
      * Whether a caller identity bypass is required for an NMS permission hook whose target
      * package name sits at [targetPackageName].
@@ -317,13 +280,6 @@ object NmsPermissionHooker {
                     token = Binder.clearCallingIdentity()
                     Binder.restoreCallingIdentity(systemIdentityForUser(targetUserId, Process.myPid()))
                     args[1] = ANDROID_PACKAGE_NAME
-                }
-            } else {
-                // A rewrite failure must keep the caller's original notification enqueued.
-                runCatching { rewriteNativeFocusNotification(this) }.onFailure {
-                    if (debugLimiter.tryAcquire("native_focus_rewrite_failed", android.os.SystemClock.elapsedRealtime()).allowed) {
-                        XLog.w(TAG, "native focus rewrite failed; enqueuing original: ${it.javaClass.simpleName}")
-                    }
                 }
             }
             try {
@@ -458,9 +414,6 @@ object NmsPermissionHooker {
                 Notification::class.java, Int::class.java,
             )
                 .hook(hookNotificationEnqueue(preserveNotificationDelegateIdentity))
-        }
-        installStep("NativeFocusNotificationRewriter.installPromotionHook") {
-            NativeFocusNotificationRewriter.installPromotionHook(classINotificationManager.classLoader)
         }
 
         //void createNotificationChannelsForPackage(String pkg, int uid, in ParceledListSlice channelsList);
