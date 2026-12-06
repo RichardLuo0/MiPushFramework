@@ -293,6 +293,7 @@ object NotificationManagerEx {
         packageName: String,
         tag: String?, requestedId: Int, notification: Notification,
         userId: Int = Utils.requireValidUserId(Utils.myUserId()),
+        forceLocal: Boolean = false,
     ): NotifyResult {
         // Fully replaced by HookPushNC when the Xposed module is active.
         XLog.tagged(TAG).d {
@@ -338,6 +339,21 @@ object NotificationManagerEx {
             return NotifyResult(false, NotifyOwner.NONE, "target_absent")
         }
         markLocalTargetPackage(packageName, notification)
+        if (forceLocal) {
+            // The shell resolved no usable target channel and switched to its own fallback
+            // channel. Posting through the target identity would attach a channel the target
+            // does not own, so post under XMSF instead.
+            injectTargetAppIconsIfNeeded(packageName, notification)
+            val localNotification = ensureLocalPublishChannel(notification)
+            val local = notifyLocally(tag, id, localNotification)
+            emitNotify(
+                result = if (local) "ok" else "error",
+                reason = "forced_local_fallback",
+                packageName = packageName,
+                statusOk = local,
+            )
+            return NotifyResult(local, if (local) NotifyOwner.LOCAL_XMSF else NotifyOwner.NONE, "forced_local_fallback")
+        }
         if (shouldUseModernIdentityStrategy(packageName)) {
             if (shouldNotifyAsPackage(packageName, notification)) {
                 if (NotificationVendorAdapter.notifyAsTarget(appContext, packageName, tag, id, notification)) {
@@ -351,7 +367,8 @@ object NotificationManagerEx {
                 maybeLogDiagnosticsOnce("identity-notify-fallback", packageName, notification.channelId, notification.group)
             }
             injectTargetAppIconsIfNeeded(packageName, notification)
-            val local = notifyLocally(tag, id, notification)
+            val localNotification = ensureLocalPublishChannel(notification)
+            val local = notifyLocally(tag, id, localNotification)
             emitNotify(
                 result = if (local) "ok" else "error",
                 reason = "local_fallback",
@@ -377,7 +394,8 @@ object NotificationManagerEx {
             }
         }
         injectTargetAppIconsIfNeeded(packageName, notification)
-        val local = notifyLocally(tag, id, notification)
+        val localNotification = ensureLocalPublishChannel(notification)
+        val local = notifyLocally(tag, id, localNotification)
         emitNotify(
             result = if (local) "ok" else "error",
             reason = "local",
@@ -385,6 +403,32 @@ object NotificationManagerEx {
             statusOk = local,
         )
         return NotifyResult(local, if (local) NotifyOwner.LOCAL_XMSF else NotifyOwner.NONE, "local")
+    }
+
+    /**
+     * A local post can only use a channel that exists under XMSF. The payload's channel id is
+     * namespaced to the target app (`mipush|<pkg>|<source>`), and posting it locally makes NMS
+     * drop the notification ("No Channel found", no exception), which reported a fallback as
+     * posted while nothing was shown. Rebuild such a notification on the XMSF-owned fallback
+     * channel before the local post. (`Notification` has no public channel setter, hence
+     * `recoverBuilder`.)
+     */
+    private fun ensureLocalPublishChannel(notification: Notification): Notification {
+        val channelId = notification.channelId ?: return notification
+        val channelExists = runCatching {
+            notificationManager.getNotificationChannel(channelId) != null
+        }.getOrDefault(false)
+        if (channelExists) return notification
+        val fallback = runCatching {
+            NotificationController.ensureLocalFallbackChannel(appContext)
+        }.getOrNull() ?: return notification
+        val rebuilt = runCatching {
+            Notification.Builder.recoverBuilder(appContext, notification)
+                .setChannelId(fallback.id)
+                .build()
+        }.getOrNull() ?: return notification
+        logD("local post remapped missing channel id=$channelId -> ${fallback.id}")
+        return rebuilt
     }
 
     private fun emitNotify(

@@ -1,6 +1,5 @@
 package io.github.magisk317.mipush.notification
 
-import io.github.magisk317.mipush.common.island.IslandOptions
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -51,76 +50,52 @@ class NotificationControllerIslandProxyTest {
         )
     }
 
-    // Scenario 4a: receipt posted when original suppressed (opt-out) and no proxy.
+    // Scenario 4a: no receipt when the original is posted; it is already the visible feedback.
     @Test
-    fun `visible receipt posted when original invisible due to opt out`() {
-        assertTrue(
-            NotificationMockReplaySupport.shouldPostVisibleReceipt(
-                isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = false),
-                islandProxyTookOver = false,
-            ),
-        )
-    }
-
-    // Scenario 4b: receipt posted when the island proxy replaced the original.
-    @Test
-    fun `visible receipt posted when island proxy replaced original`() {
-        assertTrue(
-            NotificationMockReplaySupport.shouldPostVisibleReceipt(
-                isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = false),
-                islandProxyTookOver = true,
-            ),
-        )
-        assertTrue(
-            NotificationMockReplaySupport.shouldPostVisibleReceipt(
-                isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = true),
-                islandProxyTookOver = true,
-            ),
-        )
-    }
-
-    // Scenario 4c: no receipt when the original is visible and no proxy took over.
-    @Test
-    fun `visible receipt suppressed only when original visible and no proxy`() {
+    fun `visible receipt skipped when original is posted`() {
         assertFalse(
             NotificationMockReplaySupport.shouldPostVisibleReceipt(
                 isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = true),
-                islandProxyTookOver = false,
+                originalSuppressed = false,
             ),
         )
     }
 
-    // Scenario 4d: non-replay never posts a receipt.
+    // Scenario 4b: receipt posted only when the original was actually suppressed.
+    @Test
+    fun `visible receipt posted when original suppressed`() {
+        assertTrue(
+            NotificationMockReplaySupport.shouldPostVisibleReceipt(
+                isMockReplay = true,
+                originalSuppressed = true,
+            ),
+        )
+    }
+
+    // Scenario 4c: non-replay never posts a receipt.
     @Test
     fun `non replay never posts visible receipt`() {
         assertFalse(
             NotificationMockReplaySupport.shouldPostVisibleReceipt(
                 isMockReplay = false,
-                options = IslandOptions(showOriginalNotification = false),
-                islandProxyTookOver = true,
+                originalSuppressed = true,
             ),
         )
     }
 
     // A2 wiring through the controller delegate.
     @Test
-    fun `controller delegate mirrors wide receipt fallback`() {
+    fun `controller delegate mirrors receipt decision`() {
         assertTrue(
             NotificationController.shouldPostMockReplayVisibleReceipt(
                 isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = false),
-                islandProxyTookOver = false,
+                originalSuppressed = true,
             ),
         )
         assertFalse(
             NotificationController.shouldPostMockReplayVisibleReceipt(
                 isMockReplay = true,
-                options = IslandOptions(showOriginalNotification = true),
-                islandProxyTookOver = false,
+                originalSuppressed = false,
             ),
         )
     }

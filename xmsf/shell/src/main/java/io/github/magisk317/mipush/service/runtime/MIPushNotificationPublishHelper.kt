@@ -294,9 +294,13 @@ class MIPushNotificationPublishHelper {
             )
             if (shouldFallbackToRawEncryptedDispatch(container.isEncryptAction, outcome)) {
                 val packageName = MIPushNotificationHelper.getTargetPackage(container)
+                // A display notification belongs to XMSF; handing the still-encrypted payload to
+                // the target app cannot produce one. Keep the publish failure a failure instead of
+                // reporting success: the old Dispatched return is what made a dropped notification
+                // look published in the manager UI.
                 val dispatched = dispatchRawEncryptedPayload(context, container, decryptedContent)
                 return finish(
-                    if (dispatched) MockReplayOutcome.Dispatched else MockReplayOutcome.Failed,
+                    MockReplayOutcome.Failed,
                     if (dispatched) "encrypted_raw_fallback" else "encrypted_raw_fallback_failed",
                     packageName,
                 )
@@ -591,6 +595,11 @@ class MIPushNotificationPublishHelper {
             dispatchRequested: Boolean = true,
             allowNonDisplayNotification: Boolean = false,
         ): HandoffOutcome {
+            val metaInfo = container.metaInfo
+            // Display notifications are owned by XMSF; only a Notification the display path cannot
+            // render is handed to the app. Pass-through messages use the full SDK dispatch.
+            if (metaInfo?.passThrough == 1) return HandoffOutcome(false, "pass_through")
+            if (shouldPublishNotification(container)) return HandoffOutcome(false, "displayable")
             if (!shouldDispatchMessageArrived(container, dispatchRequested, allowNonDisplayNotification)) return HandoffOutcome(false, "not_requested")
 
             if (!allowNonDisplayNotification) {

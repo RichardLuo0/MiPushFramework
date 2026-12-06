@@ -60,6 +60,8 @@ class PkgUninstallReceiver : BroadcastReceiver() {
                 return
             }
 
+            val userId = resolveUserId(intent)
+
             if (packageName == Constants.MANAGER_APP_NAME &&
                 (intent.action == Intent.ACTION_PACKAGE_ADDED || intent.action == Intent.ACTION_PACKAGE_REMOVED)
             ) {
@@ -110,7 +112,7 @@ class PkgUninstallReceiver : BroadcastReceiver() {
                 context,
                 packageName,
                 "PkgUninstallReceiver",
-                userId = resolveUserId(intent),
+                userId = userId,
             )
             val serviceIntent = Intent(context, com.xiaomi.push.service.XMPushServiceCore::class.java)
             serviceIntent.action = PushServiceConstants.ACTION_UNINSTALL

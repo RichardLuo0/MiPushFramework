@@ -35,6 +35,13 @@ class VoipNotificationHelperTest {
     }
 
     @Test
+    fun `business voip without voip type is informational and never ends a call`() {
+        val metaInfo = meta("msg_busi_type" to "voip")
+
+        assertFalse(VoipNotificationHelper.isVoipEndEvent(metaInfo))
+    }
+
+    @Test
     fun `voip type accepts stock numeric values only`() {
         assertEquals(0, VoipNotificationHelper.voipType(mapOf("voip_type" to "voice")))
         assertEquals(0, VoipNotificationHelper.voipType(mapOf("voip_type" to "video")))

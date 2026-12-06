@@ -35,15 +35,14 @@ internal fun NotificationController.applyMockReplayVisibility(
 /**
  * Whether a visible mock-replay receipt should be posted.
  *
- * Delegates to [NotificationMockReplaySupport.shouldPostVisibleReceipt], threading through
- * [islandProxyTookOver] so the receipt is posted whenever the original notification might be
- * invisible (suppressed by opt-out, or replaced by the island proxy).
+ * Delegates to [NotificationMockReplaySupport.shouldPostVisibleReceipt]. The receipt is only
+ * needed when the original notification was suppressed, otherwise it would replace the visible
+ * original with the "MiPush replay" channel.
  */
 internal fun NotificationController.shouldPostMockReplayVisibleReceipt(
     isMockReplay: Boolean,
-    options: MiPushIslandOptions,
-    islandProxyTookOver: Boolean,
-): Boolean = NotificationMockReplaySupport.shouldPostVisibleReceipt(isMockReplay, options, islandProxyTookOver)
+    originalSuppressed: Boolean,
+): Boolean = NotificationMockReplaySupport.shouldPostVisibleReceipt(isMockReplay, originalSuppressed)
 
 /**
  * Decides whether the original notification should be suppressed because the dynamic-island

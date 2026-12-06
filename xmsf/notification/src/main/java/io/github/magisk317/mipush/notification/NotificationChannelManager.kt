@@ -8,6 +8,7 @@ import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -17,6 +18,7 @@ import com.xiaomi.xmpush.thrift.PushMetaInfo
 import io.github.magisk317.mipush.platform.support.XMPushUtils
 import io.github.magisk317.mipush.common.utils.NotificationUtils.getChannelIdByPkg
 import io.github.magisk317.mipush.common.utils.NotificationUtils.getGroupIdByPkg
+import io.github.magisk317.mipush.common.utils.NotificationUtils.isMiPushManagedChannelId
 
 object NotificationChannelManager {
     @JvmStatic
@@ -35,7 +37,7 @@ object NotificationChannelManager {
         val configuration = XMPushUtils.getConfiguration(metaInfo)
         val channelName = configuration.channelName("未分类")
         val channelDescription = configuration.channelDescription(null)
-        val sound = configuration.soundUrl(null)
+        val sound = resolveChannelSound(metaInfo)
 
         val channel = NotificationChannel(
             getChannelId(context, metaInfo, packageName),
@@ -50,6 +52,50 @@ object NotificationChannelManager {
             channel.setSound(Uri.parse(sound), attr)
         }
         return channel
+    }
+
+    /**
+     * Effective channel sound. Per-app override first, then the payload's own `sound_uri`.
+     * An incoming VoIP call with neither falls back to the system ringtone instead of letting
+     * Android assign its default notification tone.
+     */
+    private fun resolveChannelSound(metaInfo: PushMetaInfo): String? {
+        val configuration = XMPushUtils.getConfiguration(metaInfo)
+        configuration.soundUrl(null)?.takeIf { it.isNotBlank() }?.let { return it }
+        configuration.notificationSoundUri(null)?.takeIf { it.isNotBlank() }?.let { return it }
+        if (VoipNotificationHelper.isIncomingCall(metaInfo)) {
+            return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE).toString()
+        }
+        return null
+    }
+
+    /**
+     * Enforces the payload's sound on an already-existing channel. Channel sound is immutable
+     * after creation, so a channel created before `sound_uri` parsing was fixed keeps the
+     * platform's default notification tone; it has to be deleted and re-provisioned. Only
+     * MiPush-managed channels are touched — an app-owned or borrowed channel is not ours to
+     * delete.
+     */
+    @JvmStatic
+    fun ensureChannelSound(
+        context: Context,
+        metaInfo: PushMetaInfo,
+        packageName: String,
+        channelId: String,
+    ): String {
+        if (!isMiPushManagedChannelId(packageName, channelId)) return channelId
+        val desiredSound = resolveChannelSound(metaInfo) ?: return channelId
+        val existing = runCatching {
+            getNotificationManagerEx().getNotificationChannel(packageName, channelId)
+        }.getOrNull() ?: return channelId
+        if (existing.sound?.toString() == desiredSound) return channelId
+        logD(
+            "ensureChannelSound() rebuilding channel pkg=$packageName channel=$channelId " +
+                "existing=${existing.sound} desired=$desiredSound",
+        )
+        getNotificationManagerEx().deleteNotificationChannel(packageName, channelId)
+        return registerChannelIfNeeded(context, metaInfo, packageName)?.id
+            ?: getChannelId(context, metaInfo, packageName)
     }
 
     @JvmStatic
@@ -153,6 +199,21 @@ object NotificationChannelManager {
                     "createNotificationChannel() group unavailable, publishing group-less channel " +
                         "pkg=$packageName group=${notificationChannelGroup.id}",
                 )
+            }
+            // Android channel sound is immutable after creation: re-creating the same id does not
+            // apply a new sound. When the payload names a sound that differs from the channel's
+            // current one (including channels provisioned before soundUrl read `sound_uri`, which
+            // got the platform's default notification tone), delete and recreate it so the
+            // payload's sound takes effect.
+            val desiredSound = resolveChannelSound(metaInfo)
+            val existingChannel = runCatching {
+                getNotificationManagerEx().getNotificationChannel(packageName, notificationChannel.id)
+            }.getOrNull()
+            if (!desiredSound.isNullOrBlank() &&
+                existingChannel != null &&
+                existingChannel.sound?.toString() != desiredSound
+            ) {
+                getNotificationManagerEx().deleteNotificationChannel(packageName, notificationChannel.id)
             }
             getNotificationManagerEx().createNotificationChannels(
                 packageName,

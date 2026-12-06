@@ -179,8 +179,15 @@ open class MiPushFrameworkApp : Application() {
             },
         )
         NotificationShellBridge.installPublishOperations(
-            postDetailed = { packageName, tag, id, notification, userId ->
-                val result = NotificationManagerEx.notifyDetailed(packageName, tag, id, notification, userId)
+            postDetailed = { packageName, tag, id, notification, userId, forceLocal ->
+                val result = NotificationManagerEx.notifyDetailed(
+                    packageName,
+                    tag,
+                    id,
+                    notification,
+                    userId,
+                    forceLocal = forceLocal,
+                )
                 NotificationPostResult(
                     posted = result.posted,
                     owner = when (result.owner) {

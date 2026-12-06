@@ -366,15 +366,22 @@ VoIP handling keeps the independent stock 7.4.67-C presentation and lifecycle pr
 
 - only `notification_style_type=6` selects the VoIP notification builder. The separate
   `msg_busi_type=voip` marker owns sequence ordering and `voip_type=0` cancellation, so a malformed
-  style-only payload cannot end a call and a business-only control payload cannot select the style;
+  style-only payload cannot end a call and a business-only control payload cannot select the style.
+  Cancellation also requires `voip_type` to be present: a business-marked payload without it is an
+  informational VoIP message (DingTalk's "rejected on another device" notification), not a terminal
+  state, and must be posted instead of cancelling the ringing call;
 - sequence state follows stock's process-lifetime, per-package `HashMap`. It is not capped by the
   former product 128-entry LRU, which could evict an active package and then admit an older call;
 - `voip_type` is parsed as a number with stock fallback `0`; the former product-only `voice` and
   `video` aliases are not accepted. Delegated metadata uses the effective target package and keeps
   the caller's original string values for `voip_type`, `msg_busi_type`, and `mipush_custom_extra`;
-- Xiaomi's private CallKit/heads-up stack is not available on AOSP. The retained full-screen
-  fallback is therefore limited to numeric call types `1` and `2`; type `0` and malformed control
-  payloads never launch it.
+- Xiaomi's private CallKit/heads-up stack is not available on AOSP. VoIP payloads do not declare a
+  full-screen intent, so the click intent is never promoted to one: the notification itself is the
+  call surface (ongoing, VoIP ringtone channel, `FLAG_INSISTENT` looping, and the payload's
+  `cust_btn_*` actions). CallStyle is deliberately not used: AOSP rejects a CallStyle notification
+  that is neither a foreground-service/user-initiated-job notification nor backed by a full-screen
+  intent. Only when the payload supplied no decline action does the helper add a local cancel
+  action, because an ongoing call notification cannot be swiped away.
 
 Top-notification behavior follows the newer XMSF runtime rather than the older SDK helper:
 

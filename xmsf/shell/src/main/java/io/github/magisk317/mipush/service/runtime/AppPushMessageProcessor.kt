@@ -9,6 +9,7 @@ import io.github.magisk317.mipush.common.utils.logW
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.app.PendingIntent
 import android.os.Bundle
 import io.github.magisk317.mipush.push.pipeline.MiPushRuntimeBridge
 import io.github.magisk317.mipush.platform.support.XMPushUtils
@@ -17,8 +18,11 @@ import io.github.magisk317.mipush.freeze.FrozenAppCoordinator
 import kotlinx.coroutines.runBlocking
 import io.github.magisk317.mipush.service.runtime.MIPushNotificationPublishHelper
 import com.xiaomi.push.service.PushConstants
+import com.xiaomi.push.service.MIPushNotificationHelper
+import com.xiaomi.xmpush.thrift.ActionType
 import com.xiaomi.xmpush.thrift.XmPushActionContainer
 import io.github.magisk317.mipush.notification.NotificationController
+import io.github.magisk317.mipush.notification.NotificationShellBridge
 import io.github.magisk317.mipush.utils.Configurations
 import io.github.magisk317.mipush.common.Constants
 import io.github.magisk317.mipush.platform.activity.AccessMode
@@ -135,11 +139,71 @@ class AppPushMessageProcessor constructor(
     }
 
     fun forwardToTargetApplication(context: Context, payload: ByteArray): ComponentName? {
+        val container = XMPushUtils.packToContainer(payload)
+        if (container != null && shouldSkipDisplayForward(container, payload.size)) {
+            return null
+        }
         return forwardToTargetApplicationResult(
             context = context,
             payload = payload,
             notifyRuntime = true
         ).serviceComponent
+    }
+
+    private fun shouldSkipDisplayForward(
+        container: XmPushActionContainer,
+        payloadSize: Int,
+    ): Boolean {
+        val metaInfo = container.metaInfo
+        // Pass-through and non-display payloads carry app-facing logic. Display notifications and
+        // stock business messages are owned by XMSF, so the extra SDK forward only woke the target.
+        if (metaInfo?.passThrough == 1) return false
+        // VoIP/CallKit fallback: when the system call-kit handoff is unavailable, the target app
+        // must be woken to handle the incoming call.
+        if (container.action == ActionType.Notification &&
+            metaInfo?.extra?.get("hyper_type") == "3"
+        ) {
+            return false
+        }
+        val targetPackage = container.packageName
+        if (targetPackage.isNullOrBlank()) return false
+        if (MIPushNotificationHelper.isBusinessMessage(container)) {
+            return skipForward("business_message", targetPackage, payloadSize)
+        }
+        if (!MIPushNotificationPolicy.shouldPublishNotification(
+                action = container.action,
+                passThrough = metaInfo?.passThrough,
+                title = metaInfo?.title,
+                description = metaInfo?.description,
+            )
+        ) {
+            // Non-display payloads keep the original full-dispatch path. MESSAGE_ARRIVED alone
+            // is not enough for apps that only react through PushMessageHandler callbacks.
+            return false
+        }
+        return skipForward("display_notification", targetPackage, payloadSize)
+    }
+
+    private fun skipForward(
+        reason: String,
+        targetPackage: String,
+        payloadSize: Int,
+    ): Boolean {
+        logD("$tag skip $reason forward pkg=$targetPackage")
+        MagiskOtel.event(
+            name = "push.dispatch",
+            attributes = mapOf(
+                "result" to "skip",
+                "duration_ms" to "0",
+                "process" to "app",
+                "stage" to "app_delivery",
+                "reason" to reason,
+                "target_package" to targetPackage,
+                "payload_size" to payloadSize.toString(),
+            ),
+            statusOk = true,
+        )
+        return true
     }
 
     fun deliverToApplication(
@@ -319,9 +383,26 @@ class AppPushMessageProcessor constructor(
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // A direct startActivity from a background XMSF process is rejected by the BAL policy on
+        // Android 14+ (ActivityTaskManager: "Background activity launch blocked"). Route the
+        // launch through the same PendingIntent laundering the SDK click path uses so the
+        // whitelisted background-start token is preserved.
+        val launchPendingIntent = PendingIntent.getActivity(
+            context,
+            targetPackage.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val backgroundStartIntent =
+            NotificationShellBridge.clonePendingIntentForBackgroundActivityStart(launchPendingIntent)
         runCatching {
-            context.startActivity(intent)
-            logD { packageInfo(targetPackage, "start activity intent=$intent") }
+            if (backgroundStartIntent != null) {
+                backgroundStartIntent.send()
+                logD { packageInfo(targetPackage, "start activity via background-start PendingIntent") }
+            } else {
+                context.startActivity(intent)
+                logD { packageInfo(targetPackage, "start activity intent=$intent") }
+            }
         }.onFailure {
             logE(it) { packageInfo(targetPackage, "start activity failed") }
         }

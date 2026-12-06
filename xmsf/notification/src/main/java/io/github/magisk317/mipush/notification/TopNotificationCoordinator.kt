@@ -110,6 +110,7 @@ object TopNotificationCoordinator {
         messageId: String?,
         notification: Notification,
         userId: Int = Utils.requireValidUserId(Utils.myUserId()),
+        forceLocal: Boolean = false,
     ): NotificationPostResult {
         val slot = NotificationSlot(packageName, tag, notificationId, userId)
         val postedMessageId = resolveLifecycleMessageId(
@@ -135,6 +136,7 @@ object TopNotificationCoordinator {
                 notificationId,
                 notification,
                 userId,
+                forceLocal,
             )
             if (accepted.posted) {
                 removeSlotLocked(slot)?.let(replacedJobs::add)

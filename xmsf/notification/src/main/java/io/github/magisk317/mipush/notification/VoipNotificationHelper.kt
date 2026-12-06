@@ -3,12 +3,14 @@ package io.github.magisk317.mipush.notification
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import io.github.magisk317.xposed.logging.XLog
 import com.xiaomi.xmpush.thrift.PushMetaInfo
 import io.github.magisk317.mipush.common.R as CommonR
+import io.github.magisk317.mipush.xmsf.notification.R
 import io.github.magisk317.mipush.common.utils.Utils
 import io.github.magisk317.xposed.logging.MagiskOtel
 
@@ -32,6 +34,20 @@ object VoipNotificationHelper {
     internal const val VOIP_TYPE_VOICE = 1
     internal const val VOIP_TYPE_VIDEO = 2
 
+    /** Broadcast that dismisses the call surface. */
+    const val ACTION_VOIP_CONTROL = "io.github.magisk317.mipush.action.VOIP_CONTROL"
+    const val EXTRA_TARGET_PACKAGE = "io.github.magisk317.mipush.extra.target_package"
+    const val EXTRA_NOTIFICATION_ID = "io.github.magisk317.mipush.extra.notification_id"
+    const val EXTRA_USER_ID = "io.github.magisk317.mipush.extra.user_id"
+    private const val REQUEST_CODE_CANCEL = 0x564F4950
+
+    /** Marks a builder that already carries NotificationCompat.CallStyle actions. */
+    const val EXTRA_CALL_STYLE_APPLIED = "xmsf.voip.call_style_applied"
+
+    private val DECLINE_KEYWORDS = listOf(
+        "挂断", "拒绝", "拒接", "结束通话", "hang up", "hangup", "decline", "end call",
+    )
+
     // Keep sequence state per Android user and package. A cloned package can legitimately reuse
     // the same sequence range as its owner; sharing the key would suppress a valid call there.
     private data class SequenceKey(
@@ -51,12 +67,26 @@ object VoipNotificationHelper {
         return hasVoipStyle(extras)
     }
 
+    /** An incoming voice/video call, i.e. a VoIP style payload with a ringable call type. */
+    @JvmStatic
+    fun isIncomingCall(metaInfo: PushMetaInfo?): Boolean {
+        val extras = metaInfo?.extra ?: return false
+        return hasVoipStyle(extras) && voipType(extras) in VOIP_TYPE_VOICE..VOIP_TYPE_VIDEO
+    }
+
     @JvmStatic
     fun isVoipEndEvent(metaInfo: PushMetaInfo?): Boolean {
         val extras = metaInfo?.extra ?: return false
         // Stock 7.4.67-C com.xiaomi.push.voip.b.g gates cancellation on the business
         // marker. The old shared predicate let a malformed style-only push cancel a call.
-        return isVoipBusiness(extras) && voipType(extras) == VOIP_TYPE_END
+        // A missing voip_type is an informational VoIP message, not a terminal state: DingTalk
+        // sends "call rejected on another device" as msg_busi_type=voip with no voip_type, and
+        // treating that as an end event cancelled the ringing call notification instead of
+        // showing the message. Only an explicit value that parses to the terminal type may stop
+        // an active call.
+        return isVoipBusiness(extras) &&
+            extras.containsKey(KEY_VOIP_TYPE) &&
+            voipType(extras) == VOIP_TYPE_END
     }
 
     @JvmStatic
@@ -104,28 +134,27 @@ object VoipNotificationHelper {
         targetPackage: String,
         metaInfo: PushMetaInfo,
         notificationId: Int,
-        fullScreenPendingIntent: PendingIntent?
     ): NotificationCompat.Builder? {
         val extras = metaInfo.extra ?: return null
         val voipType = voipType(extras)
-
-        val channelId = NotificationAvailabilityShellBridge.resolveChannelId(context, metaInfo, targetPackage)
+        // No VoIP payload in this product declares a full-screen intent: they carry a heads-up
+        // style plus answer/decline action intents, and their click intent is a content intent
+        // (DingTalk's BokuiTransferActivity & co.). Synthesizing a full-screen intent from that
+        // click launched the app's call activity on delivery. The notification is the call
+        // surface, so it stays pinned and rings on the VoIP channel until the call is handled.
+        val channelId = NotificationAvailabilityShellBridge.resolveChannelId(
+            context,
+            metaInfo,
+            targetPackage,
+        )
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(CommonR.drawable.ic_notifications_black_24dp)
             .setContentTitle(metaInfo.title ?: "Incoming Call")
             .setContentText(SweetTagHandler.renderFtHtmlIfNeeded(metaInfo.description))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(Notification.CATEGORY_CALL)
-            .setAutoCancel(false)
             .setOngoing(true)
-
-        if (fullScreenPendingIntent != null && voipType in VOIP_TYPE_VOICE..VOIP_TYPE_VIDEO) {
-            // Stock 7.4.67-C presents style 6 through Xiaomi's private heads-up/CallKit
-            // stack and does not attach this full-screen intent. MiPushFramework cannot
-            // host that system UI on AOSP, so keep a standard incoming-call fallback only
-            // for the two numeric stock call types; type 0/control payloads never launch it.
-            builder.setFullScreenIntent(fullScreenPendingIntent, true)
-        }
+            .setAutoCancel(false)
 
         val largeIcon = getLargeIcon(context, metaInfo)
         if (largeIcon != null) {
@@ -136,9 +165,65 @@ object VoipNotificationHelper {
         buildVoipMetadata(extras, targetPackage).forEach(targetBundle::putString)
         builder.addExtras(targetBundle)
 
-        XLog.tagged(TAG).d { "built VoIP notification type=$voipType pkg=$targetPackage id=$notificationId" }
+        XLog.tagged(TAG).d {
+            "built VoIP notification type=$voipType pkg=$targetPackage id=$notificationId"
+        }
         return builder
     }
+
+    /**
+     * Adds a local cancel action when the call surface has no decline button of its own.
+     *
+     * The call notification is ongoing, so it cannot be swiped away. CallStyle and the payload's
+     * `cust_btn_*` buttons normally provide the answer/decline pair, but a payload button only
+     * exists once its PendingIntent resolves. This inspects the actions that actually reached the
+     * builder, so a title whose intent failed to parse still gets the fallback cancel.
+     */
+    @JvmStatic
+    fun addCancelActionIfMissing(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        targetPackage: String,
+        notificationId: Int,
+    ) {
+        val callStyleApplied = builder.extras.getBoolean(EXTRA_CALL_STYLE_APPLIED, false)
+        val hasDeclineButton = callStyleApplied || builder.mActions.any { action ->
+            val title = action.title?.toString().orEmpty()
+            title.isNotBlank() && matchesAny(title, DECLINE_KEYWORDS)
+        }
+        if (hasDeclineButton) return
+        builder.addAction(
+            CommonR.drawable.ic_notifications_black_24dp,
+            context.getString(R.string.voip_cancel_action),
+            buildCancelPendingIntent(context, targetPackage, notificationId),
+        )
+    }
+
+    /**
+     * Broadcast that dismisses the call surface. It only removes the notification locally; the
+     * payload's own buttons keep owning accept/reject.
+     */
+    private fun buildCancelPendingIntent(
+        context: Context,
+        targetPackage: String,
+        notificationId: Int,
+    ): PendingIntent {
+        val intent = Intent(context, VoipControlReceiver::class.java).apply {
+            action = ACTION_VOIP_CONTROL
+            putExtra(EXTRA_TARGET_PACKAGE, targetPackage)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_USER_ID, Utils.myUserId())
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            notificationId xor REQUEST_CODE_CANCEL,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun matchesAny(value: String, keywords: List<String>): Boolean =
+        keywords.any { value.contains(it, ignoreCase = true) }
 
     private fun getLargeIcon(context: Context, metaInfo: PushMetaInfo): android.graphics.Bitmap? {
         val iconUri = metaInfo.extra?.get("large_icon") ?: return null

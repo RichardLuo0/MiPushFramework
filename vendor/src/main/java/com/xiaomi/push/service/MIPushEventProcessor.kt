@@ -717,11 +717,9 @@ class MIPushEventProcessor {
          * Stock 7.5.29 m0.g:715-729 consumes a CallKit (hyper_type == "3") pass-through
          * notification: the CALLKIT_MSG_-prefixed z0 msg-id ring dedups by
          * (prefix+pkg -> msgId), a fresh message goes to u0.a (hc.a.c call-kit hand-off,
-         * "0" on success -> u0.H timeout watch) and every failure or duplicate is reported
-         * back with the stock error ack (m0.l -> b.b -> metaInfo error/reason). This tree has
-         * no hc/ package, so the product observer logs + otels and returns the stock-shaped
-         * failure result, which makes the vendor emit the same callkit_msg_handle_error ack
-         * stock sends when the call-kit service is absent.
+         * "0" on success -> u0.H timeout watch). This tree has no hc/ package, so the product
+         * observer reports the stock-shaped failure. Instead of swallowing the VoIP message we
+         * let the normal pipeline continue so the target app can still be woken and handle it.
          */
         private fun routeCallKitMessageIfRequired(
             pushAction: IPushServiceAction,
@@ -768,20 +766,17 @@ class MIPushEventProcessor {
                     "callkit_message_routed",
                     "MIPushEventProcessor.routeCallKitMessageIfRequired",
                 )
-            } else {
-                MIPushAckDispatcher.sendErrorAck(
-                    pushAction,
-                    container,
-                    "callkit_msg_handle_error",
-                    result,
-                )
-                pushAction.runtimeObserver.onNotificationEvent(
-                    packageName,
-                    "callkit_message_handle_error",
-                    "MIPushEventProcessor.routeCallKitMessageIfRequired",
-                )
+                return true
             }
-            return true
+            // The call-kit service is not available in this tree. Do not swallow the message:
+            // let the normal pipeline deliver it so the target app can wake for VoIP.
+            MyLog.w("callkit handoff unavailable; falling back to app delivery pkg=$packageName result=$result")
+            pushAction.runtimeObserver.onNotificationEvent(
+                packageName,
+                "callkit_message_fallback_to_app",
+                "MIPushEventProcessor.routeCallKitMessageIfRequired",
+            )
+            return false
         }
 
         private fun maybeAckInboundSendMessage(

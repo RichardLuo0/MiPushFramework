@@ -43,14 +43,14 @@ object NotificationShellBridge {
     private var cancelNotification: ((String, String?, Int, Int) -> Unit)? = null
 
     @Volatile
-    private var postDetailed: ((String, String?, Int, Notification, Int) -> NotificationPostResult)? = null
+    private var postDetailed: ((String, String?, Int, Notification, Int, Boolean) -> NotificationPostResult)? = null
 
     @Volatile
     private var notify: ((String, String?, Int, Notification, Int) -> Boolean)? = null
 
     @JvmStatic
     fun installPublishOperations(
-        postDetailed: (String, String?, Int, Notification, Int) -> NotificationPostResult,
+        postDetailed: (String, String?, Int, Notification, Int, Boolean) -> NotificationPostResult,
         notify: (String, String?, Int, Notification, Int) -> Boolean,
     ) {
         this.postDetailed = postDetailed
@@ -63,11 +63,12 @@ object NotificationShellBridge {
         id: Int,
         notification: Notification,
         userId: Int,
+        forceLocal: Boolean = false,
     ): NotificationPostResult {
         if (shouldSuppressForInactiveTarget(packageName)) {
             return NotificationPostResult(false, NotificationPostOwner.NONE, "target_app_inactive")
         }
-        return postDetailed?.invoke(packageName, tag, id, notification, userId)
+        return postDetailed?.invoke(packageName, tag, id, notification, userId, forceLocal)
             ?: NotificationPostResult(false, NotificationPostOwner.NONE, "bridge_uninstalled")
     }
 

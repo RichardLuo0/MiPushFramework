@@ -22,4 +22,7 @@
     <string name="mock_voip_accept">Accept</string>
     <string name="mock_voip_decline">Decline</string>
     <string name="mock_voip_title">Incoming Call</string>
+    <string name="push_fallback_channel_name">Push notifications (fallback)</string>
+    <string name="push_fallback_channel_description">Used when the target app\'s push channel is unavailable.</string>
+    <string name="voip_cancel_action">Cancel</string>
 </resources>

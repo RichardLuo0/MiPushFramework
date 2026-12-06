@@ -8,7 +8,24 @@ import io.github.magisk317.mipush.platform.support.XMPushUtils
 /** Shell-local channel lookup and stock-compatible provisioning policy. */
 object NotificationChannelResolutionSupport {
     fun getExistsChannelId(context: Context, metaInfo: PushMetaInfo, packageName: String): String {
-        findExistingChannelId(context, metaInfo, packageName)?.let { return it }
+        val existingChannelId = findExistingChannelId(context, metaInfo, packageName)
+        if (existingChannelId != null) {
+            // An existing channel short-circuits provisioning, but its sound is immutable after
+            // creation. Enforce the payload's sound here as well, otherwise a channel created
+            // before the sound parsing fix keeps the platform's default notification tone.
+            // Re-provisioning a legacy channel can yield a different (stock-owned) id, so the
+            // caller must post to the id that actually exists after the correction. Sound
+            // enforcement is best-effort: if the channel cannot be deleted or re-created, keep
+            // posting to the existing channel instead of failing the whole publish.
+            return runCatching {
+                NotificationChannelManager.ensureChannelSound(
+                    context = context,
+                    metaInfo = metaInfo,
+                    packageName = packageName,
+                    channelId = existingChannelId,
+                )
+            }.getOrDefault(existingChannelId)
+        }
 
         val stockChannelId = NotificationChannelManager.getChannelId(context, metaInfo, packageName)
         NotificationChannelManager.registerChannelIfNeeded(context, metaInfo, packageName)

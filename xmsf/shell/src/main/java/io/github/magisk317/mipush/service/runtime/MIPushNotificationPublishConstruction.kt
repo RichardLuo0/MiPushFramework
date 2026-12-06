@@ -57,14 +57,13 @@ internal fun MIPushNotificationPublishHelper.Companion.doNotifyPushMessage(
             context,
             container,
             decryptedContent,
-            MockReplayOutcome.Failed,
-            dispatchMessageArrived,
+            MockReplayOutcome.Failed,            dispatchMessageArrived,
         )
     }
     val targetPackage = MIPushNotificationHelper.getTargetPackage(container)
     val targetUserId = NotificationController.resolveNotificationUserId(context, targetPackage)
     val isMiui = MIUIUtils.isMIUI()
-    if (shouldSuppressForegroundNotification(
+    if (!isMockReplay && shouldSuppressForegroundNotification(
             extra = metaInfo.extra,
             isMiui = isMiui,
             isTargetForeground = isMiui &&
@@ -74,6 +73,8 @@ internal fun MIPushNotificationPublishHelper.Companion.doNotifyPushMessage(
         // Stock 7.4.67-C i0 skips t0 entirely on MIUI when notify_foreground is not 1
         // and the target app is foreground. The old product path applied this condition
         // only to MESSAGE_ARRIVED, so it still posted a notification the server suppressed.
+        // A mock replay is user-initiated and must build the notification regardless; reporting
+        // this suppression as Dispatched used to hide that nothing was delivered.
         logI("skip foreground notification pkg=$targetPackage messageId=$messageId")
         PushRuntime.observeNotificationEvent(
             packageName = targetPackage,
@@ -84,7 +85,7 @@ internal fun MIPushNotificationPublishHelper.Companion.doNotifyPushMessage(
             context,
             container,
             decryptedContent,
-            MockReplayOutcome.Dispatched,
+            MockReplayOutcome.Failed,
             dispatchMessageArrived,
         )
     }
@@ -119,7 +120,10 @@ internal fun MIPushNotificationPublishHelper.Companion.doNotifyPushMessage(
             dispatchMessageArrived,
         )
     }
-    if (VoipNotificationHelper.shouldDropStale(metaInfo, targetPackage, targetUserId)) {
+    // The sequence cache is per process and keeps the newest call seen, so replaying an older
+    // stored event after a newer one would be dropped as stale and shown as a replay failure.
+    // A replay must reproduce the stored event; live delivery keeps enforcing the ordering.
+    if (!isMockReplay && VoipNotificationHelper.shouldDropStale(metaInfo, targetPackage, targetUserId)) {
         logD("skip stale voip notification pkg=$targetPackage messageId=$messageId")
         PushRuntime.observeNotificationEvent(
             packageName = targetPackage,

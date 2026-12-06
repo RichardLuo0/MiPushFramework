@@ -199,29 +199,27 @@ object NmsPermissionHooker {
     ): HookCallback = {
         replace {
             var token: Long? = null
-            if (fromXmsf()) {
-                val callingUid = Binder.getCallingUid()
-                val targetUserId = resolveTargetUserId(
-                    args = args,
-                    callingUid = callingUid,
-                    targetUidParamIndex = targetUidParamIndex,
-                    targetUserIdParamIndex = targetUserIdParamIndex,
-                )
-                val targetIdentity = systemIdentityForTarget(
-                    targetPackageName = args[targetPackageNameParamIndex] as? String,
-                    targetUserId = targetUserId,
-                    pid = Process.myPid(),
-                )
-                if (targetIdentity != null) {
-                    token = Binder.clearCallingIdentity()
-                    Binder.restoreCallingIdentity(targetIdentity)
-                }
-                hookExtra?.invoke(this)
-            }
             try {
-                invokeOriginal()
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.targetException ?: e.cause ?: e
+                if (fromXmsf()) {
+                    val callingUid = Binder.getCallingUid()
+                    val targetUserId = resolveTargetUserId(
+                        args = args,
+                        callingUid = callingUid,
+                        targetUidParamIndex = targetUidParamIndex,
+                        targetUserIdParamIndex = targetUserIdParamIndex,
+                    )
+                    val targetIdentity = systemIdentityForTarget(
+                        targetPackageName = args[targetPackageNameParamIndex] as? String,
+                        targetUserId = targetUserId,
+                        pid = Process.myPid(),
+                    )
+                    if (targetIdentity != null) {
+                        token = Binder.clearCallingIdentity()
+                        Binder.restoreCallingIdentity(targetIdentity)
+                    }
+                    hookExtra?.invoke(this)
+                }
+                proceed()
             } finally {
                 if (token != null) {
                     Binder.restoreCallingIdentity(token)
@@ -363,7 +361,7 @@ object NmsPermissionHooker {
                     if (fromXmsf()) {
                         return@replace null
                     }
-                    invokeOriginal()
+                    proceed()
                 }
             }
         }

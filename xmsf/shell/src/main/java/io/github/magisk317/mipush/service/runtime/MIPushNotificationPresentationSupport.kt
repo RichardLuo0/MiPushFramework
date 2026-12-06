@@ -73,7 +73,7 @@ internal object MIPushNotificationPresentationSupport {
 
         val voipBuilder = if (VoipNotificationHelper.isVoipNotification(metaInfo)) {
             VoipNotificationHelper.buildVoipNotification(
-                context, packageName, metaInfo, notificationId, localPendingIntent
+                context, packageName, metaInfo, notificationId
             )
         } else null
 
@@ -96,13 +96,25 @@ internal object MIPushNotificationPresentationSupport {
             )
         }
 
-        if (metaInfo.extra != null) {
+        if (metaInfo.extra != null &&
+            !notificationBuilder.extras.getBoolean(VoipNotificationHelper.EXTRA_CALL_STYLE_APPLIED, false)
+        ) {
             MIPushNotificationIntentSupport.addStyleActions(
                 notificationBuilder,
                 context,
                 packageName,
                 notificationId,
                 metaInfo.extra,
+            )
+        }
+        if (VoipNotificationHelper.isVoipNotification(metaInfo)) {
+            // Only when no decline button actually reached the builder: an ongoing call
+            // notification cannot be swiped away, so it needs at least one way out.
+            VoipNotificationHelper.addCancelActionIfMissing(
+                context = context,
+                builder = notificationBuilder,
+                targetPackage = packageName,
+                notificationId = notificationId,
             )
         }
 

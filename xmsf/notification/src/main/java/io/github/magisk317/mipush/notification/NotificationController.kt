@@ -27,6 +27,7 @@ import io.github.magisk317.mipush.platform.support.XMPushUtils
 import io.github.magisk317.mipush.utils.ColorUtil
 import io.github.magisk317.mipush.runtime.PushRuntime
 import io.github.magisk317.mipush.common.logging.StableLogTag
+import io.github.magisk317.mipush.xmsf.notification.R
 
 /**
  * Publish/notify/cancel facade for the push notification pipeline.
@@ -62,6 +63,7 @@ object NotificationController {
     private const val KIB = 1024
     private const val PER_USER_RANGE = 100_000L
     const val CHANNEL_WARN = "warn"
+    internal const val LOCAL_FALLBACK_CHANNEL_ID = "mipush.local.fallback"
 
     @JvmStatic
     fun getNotificationManagerEx(): NotificationManagerEx = NotificationManagerEx
@@ -118,6 +120,25 @@ object NotificationController {
                 channel = fallback
             }
         }
+        var forcedLocalFallback = false
+        if (channel == null) {
+            // The target identity could not produce a usable channel (for example DELEGATED
+            // identity can read and post to existing target channels but cannot provision a new
+            // one). Dropping the notification here left the user with nothing at all, so publish
+            // it under XMSF's own channel instead of failing.
+            val localFallback = ensureLocalFallbackChannel(context)
+            if (localFallback != null) {
+                logW(
+                    "publish using XMSF fallback channel pkg=$packageName id=$notificationId " +
+                        "requested=$channelId actual=${localFallback.id} " +
+                        "source=${if (metaInfo.isMockReplay()) "mock_replay" else "server"}",
+                )
+                channelId = localFallback.id
+                notificationBuilder.setChannelId(channelId)
+                channel = localFallback
+                forcedLocalFallback = true
+            }
+        }
         when {
             channel == null -> {
                 XLog.tagged(TAG).d {
@@ -150,6 +171,7 @@ object NotificationController {
             notificationBuilder = notificationBuilder,
             metaInfo = metaInfo,
             resolvedChannel = channel,
+            forceLocal = forcedLocalFallback,
         )
         if (notifyResult === NotifyResult.SuppressedByPolicy) {
             emit(result = "skip", reason = "original_notification_disabled")
@@ -224,6 +246,7 @@ object NotificationController {
         metaInfo: PushMetaInfo,
         resolvedChannel: NotificationChannel? = null,
         applyPayloadDecorations: Boolean = true,
+        forceLocal: Boolean = false,
     ): NotifyResult {
         val userId = resolveNotificationUserId(context, packageName)
         val islandOptions = MiPushIslandPreferences.read(context, packageName, userId)
@@ -335,6 +358,13 @@ object NotificationController {
             notificationBuilder.setAutoCancel(true)
         }
         val notification = NativeNotificationFeatureBuilder.buildNotification(context, notificationBuilder, nativeFeature)
+        if (VoipNotificationHelper.isIncomingCall(metaInfo)) {
+            // AOSP NotificationManagerService still derives the sound loop from this flag
+            // (playSound: looping = flags & FLAG_INSISTENT) and hands it to the ringtone player,
+            // so the VoIP channel's ringtone repeats until the notification is cancelled. The
+            // call surface is ongoing and now carries a cancel action, which is what stops it.
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        }
         val channel = resolveFinalPublishChannel(
             resolvedChannel = resolvedChannel,
             builtChannelId = notification.channelId,
@@ -390,7 +420,11 @@ object NotificationController {
         // island proxy actually took over its display. When islandProxyTookOver is false the proxy
         // is not showing anything on the user's behalf, so dropping the original would leave them
         // with no notification at all (the silent-loss regression). See shouldSuppressOriginalByIslandProxy.
-        if (shouldSuppressOriginalByIslandProxy(islandOptions.showOriginalNotification, islandProxyTookOver)) {
+        val suppressOriginal = shouldSuppressOriginalByIslandProxy(
+            islandOptions.showOriginalNotification,
+            islandProxyTookOver,
+        )
+        if (suppressOriginal) {
             XLog.tagged(TAG).d {
                 "skip original notification post pkg=$packageName id=$notificationId " +
                     "tag=$tag showOriginalNotification=false islandProxyTookOver=$islandProxyTookOver"
@@ -400,6 +434,20 @@ object NotificationController {
                 "notification_original_skipped",
                 "NotificationController.publish",
             )
+            // A replay has to stay visible: with the original suppressed the receipt is its only
+            // feedback. It must not be posted when the original is visible, because it would
+            // replace it on the "MiPush replay" channel and lose the target app's channel.
+            if (shouldPostMockReplayVisibleReceipt(isMockReplay, suppressOriginal)) {
+                postMockReplayVisibleReceipt(
+                    context = context,
+                    packageName = packageName,
+                    notificationId = notificationId,
+                    originalTag = tag,
+                    source = notificationToPost,
+                    replaceOriginal = true,
+                    colorStatusBarIcon = islandOptions.colorStatusBarIcon,
+                )
+            }
             NativeNotificationFeatureBuilder.releaseMediaSession(packageName, notificationId, tag, userId)
             return NotifyResult.SuppressedByPolicy
         }
@@ -411,6 +459,7 @@ object NotificationController {
             messageId = metaInfo.id,
             notification = notificationToPost,
             userId = userId,
+            forceLocal = forceLocal,
         )
         if (!postResult.posted || postResult.owner == NotificationPostOwner.NONE) {
             XLog.tagged(TAG).w {
@@ -439,19 +488,30 @@ object NotificationController {
             notification = notificationToPost,
             userId = userId,
         )
-        if (shouldPostMockReplayVisibleReceipt(isMockReplay, islandOptions, islandProxyTookOver)) {
-            postMockReplayVisibleReceipt(
-                context,
-                packageName,
-                notificationId,
-                tag,
-                notificationToPost,
-                replaceOriginal = true,
-                colorStatusBarIcon = islandOptions.colorStatusBarIcon,
-            )
-        }
         PushRuntime.observeNotificationEvent(packageName, "notification_publish_posted", "NotificationController.publish")
         return NotifyResult.Posted(notificationToPost, postResult.owner)
+    }
+
+    /**
+     * Channel XMSF posts with when the target app's push channel cannot be resolved. Creating it
+     * locally is always allowed, so a missing target channel degrades to a locally attributed
+     * notification instead of dropping the payload.
+     */
+    internal fun ensureLocalFallbackChannel(context: Context): NotificationChannel? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val manager = runCatching {
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        }.getOrNull() ?: return null
+        manager.getNotificationChannel(LOCAL_FALLBACK_CHANNEL_ID)?.let { return it }
+        val channel = NotificationChannel(
+            LOCAL_FALLBACK_CHANNEL_ID,
+            context.getString(R.string.push_fallback_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = context.getString(R.string.push_fallback_channel_description)
+        }
+        runCatching { manager.createNotificationChannel(channel) }
+        return manager.getNotificationChannel(LOCAL_FALLBACK_CHANNEL_ID)
     }
 
     /**

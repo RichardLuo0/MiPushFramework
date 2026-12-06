@@ -50,25 +50,15 @@ internal object NotificationMockReplaySupport {
     /**
      * Whether a visible mock-replay receipt should be posted.
      *
-     * Wide fallback for replay scenarios: a receipt is posted whenever the original notification
-     * might be invisible to the user - either because it was suppressed by the user's "show original
-     * notification" opt-out, or because the dynamic-island proxy took over and replaced it. This
-     * guarantees the user always receives a visible confirmation for a replay, even when the normal
-     * path would otherwise be silent.
-     *
-     * Truth table (isMockReplay == true):
-     *  showOriginal | islandProxyTookOver | result
-     *  ------------ | ------------------- | -------
-     *      true     |        false        |  false  (original visible, no receipt needed)
-     *      true     |        true         |  true   (proxy replaced original)
-     *      false    |        false        |  true   (original suppressed, no proxy -> receipt is the only feedback)
-     *      false    |        true         |  true   (proxy replaced original)
+     * The receipt exists only to keep a replay visible when the original notification is
+     * suppressed by the island policy. When the original is posted it already is the visible
+     * feedback; posting a receipt on top would replace it with the "MiPush replay" channel and
+     * lose the target app's own channel attribution.
      */
     fun shouldPostVisibleReceipt(
         isMockReplay: Boolean,
-        options: MiPushIslandOptions,
-        islandProxyTookOver: Boolean,
-    ): Boolean = isMockReplay && (!options.showOriginalNotification || islandProxyTookOver)
+        originalSuppressed: Boolean,
+    ): Boolean = isMockReplay && originalSuppressed
 
     fun shouldAttachPayloadLargeIcon(isMockReplay: Boolean, colorStatusBarIcon: Boolean): Boolean =
         !isMockReplay || colorStatusBarIcon
