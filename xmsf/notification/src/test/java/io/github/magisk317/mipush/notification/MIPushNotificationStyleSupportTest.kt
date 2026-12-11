@@ -1,8 +1,6 @@
 package io.github.magisk317.mipush.notification
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class MIPushNotificationStyleSupportTest {
@@ -26,12 +24,5 @@ class MIPushNotificationStyleSupportTest {
                 fallback = "content://notification",
             ),
         )
-    }
-
-    @Test
-    fun `application fallback is allowed only without an effective uri`() {
-        assertTrue(MIPushNotificationStyleSupport.shouldUseApplicationIconFallback(null))
-        assertTrue(MIPushNotificationStyleSupport.shouldUseApplicationIconFallback("  "))
-        assertFalse(MIPushNotificationStyleSupport.shouldUseApplicationIconFallback("content://broken"))
     }
 }

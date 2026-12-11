@@ -6,7 +6,6 @@ import android.app.Notification
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.UserHandle
@@ -61,9 +60,6 @@ object NotificationIconRenderingSupport {
         }
         val largeIconId = getIconId(context, packageName, NOTIFICATION_LARGE_ICON)
         val smallIconId = getIconId(context, packageName, NOTIFICATION_SMALL_ICON)
-        if (largeIconId > 0) {
-            notificationBuilder.setLargeIcon(BitmapFactory.decodeResource(packageContext.resources, largeIconId))
-        }
         notificationBuilder.setColor(color)
 
         if (smallIconId > 0) {

@@ -149,7 +149,7 @@ object MIPushNotificationStyleSupport {
             statusOk = true,
         )
         val metaInfo = container.metaInfo
-        val conversation = getConversationFor(context, metaInfo, packageName)
+        val conversation = getConversationFor(context, metaInfo)
         val groupConversation = isGroupConversation(metaInfo)
         val messages = collectConversationMessages(packageName, notificationId, metaInfo, message, userId)
         return createMessageStyleNotificationBuilder(
@@ -425,7 +425,7 @@ object MIPushNotificationStyleSupport {
     ): NotificationCompat.MessagingStyle.Message {
         val atLeastP = pkgCtx.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.P
         val person = if (isGroupConversation(metaInfo) || atLeastP) {
-            getPerson(context, metaInfo, packageName).person
+            getPerson(context, metaInfo).person
         } else {
             null
         }
@@ -439,7 +439,6 @@ object MIPushNotificationStyleSupport {
     private fun getConversationFor(
         context: Context,
         metaInfo: PushMetaInfo,
-        packageName: String
     ): PersonWithAvatar {
         val custom = XMPushUtils.getConfiguration(metaInfo)
         val conversation = custom.conversationTitle(null)
@@ -451,7 +450,7 @@ object MIPushNotificationStyleSupport {
         val groupConversation = isGroupConversation(metaInfo)
 
         if (!groupConversation) {
-            return getPerson(context, metaInfo, packageName)
+            return getPerson(context, metaInfo)
         }
 
         val personBuilder = Person.Builder()
@@ -464,11 +463,6 @@ object MIPushNotificationStyleSupport {
             personBuilder.setKey(conversationId)
         }
         val largeIcon = NotificationController.getLargeIcon(context, metaInfo, conversationIcon)
-            ?: if (shouldUseApplicationIconFallback(conversationIcon)) {
-                getAppLogo(context, metaInfo, packageName)
-            } else {
-                null
-            }
         if (largeIcon != null) {
             personBuilder.setIcon(IconCompat.createWithBitmap(largeIcon))
         }
@@ -478,15 +472,22 @@ object MIPushNotificationStyleSupport {
     private fun getPerson(
         context: Context,
         metaInfo: PushMetaInfo,
-        packageName: String
     ): PersonWithAvatar {
         val custom = XMPushUtils.getConfiguration(metaInfo)
         val sender = custom.conversationSender(null)
         val senderId = custom.conversationSenderId(null)
-        val senderIcon = selectConversationIconUri(
-            primary = custom.conversationSenderIcon(null),
-            fallback = custom.notificationLargeIconUri(null),
-        )
+        // Group message senders must not inherit the group avatar from
+        // notification_large_icon_uri: a sender without its own icon stays icon-less so
+        // AOSP generates the letter avatar from that sender's name. In a 1:1 chat the
+        // notification large icon is the sender avatar, so the fallback is still valid.
+        val senderIcon = if (custom.conversationTitle(null) != null) {
+            custom.conversationSenderIcon(null)?.takeIf { it.isNotBlank() }
+        } else {
+            selectConversationIconUri(
+                primary = custom.conversationSenderIcon(null),
+                fallback = custom.notificationLargeIconUri(null),
+            )
+        }
 
         val personBuilder = Person.Builder().setName(sender)
         personBuilder.setImportant(custom.conversationImportant(false))
@@ -494,31 +495,15 @@ object MIPushNotificationStyleSupport {
             personBuilder.setKey(senderId)
         }
         val largeIcon = NotificationController.getLargeIcon(context, metaInfo, senderIcon)
-            ?: if (shouldUseApplicationIconFallback(senderIcon)) {
-                getAppLogo(context, metaInfo, packageName)
-            } else {
-                null
-            }
         if (largeIcon != null) {
             personBuilder.setIcon(IconCompat.createWithBitmap(largeIcon))
         }
         return PersonWithAvatar(personBuilder.build(), largeIcon)
     }
 
-    private fun getAppLogo(context: Context, metaInfo: PushMetaInfo, packageName: String): Bitmap? {
-        return runCatching {
-            val logo = IconCache.getRawIconBitmap(context, packageName)
-                ?.takeUnless { it.isRecycled }
-                ?: return@runCatching null
-            NotificationController.roundLargeIconIfConfigured(metaInfo, logo)
-        }.getOrNull()
-    }
-
     /** A configured URI remains authoritative even when its payload cannot be decoded. */
     internal fun selectConversationIconUri(primary: String?, fallback: String?): String? =
         primary?.takeIf { it.isNotBlank() } ?: fallback?.takeIf { it.isNotBlank() }
-
-    internal fun shouldUseApplicationIconFallback(iconUri: String?): Boolean = iconUri.isNullOrBlank()
 
     private fun getMessagingUser(pkgCtx: Context, packageName: String): Person {
         val label = runCatching {

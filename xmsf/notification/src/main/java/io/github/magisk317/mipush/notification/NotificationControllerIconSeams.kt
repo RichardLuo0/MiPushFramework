@@ -8,7 +8,6 @@ import io.github.magisk317.mipush.common.utils.logW
 import android.app.Notification
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -103,15 +102,6 @@ internal fun NotificationController.processMonochromeStatusBarIcon(
         packageName,
         Context.CONTEXT_IGNORE_SECURITY,
     )
-    // Shade avatars stay on largeIcon.
-    if (pkgContext !== context) {
-        val largeIconId = getIconId(context, packageName, NOTIFICATION_LARGE_ICON)
-        if (largeIconId > 0) {
-            notificationBuilder.setLargeIcon(
-                BitmapFactory.decodeResource(pkgContext.resources, largeIconId),
-            )
-        }
-    }
     // --- ANIP / configured icon takes top priority in monochrome mode ---
     // The ANIP icon library is single-color by design, so the bitmap is applied as-is:
     // 打开单色 = 使用图标包,不再做二次单色加工。
