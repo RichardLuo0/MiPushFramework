@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import io.github.magisk317.xposed.logging.XLog
 import com.xiaomi.xmpush.thrift.PushMetaInfo
@@ -36,16 +38,29 @@ object VoipNotificationHelper {
 
     /** Broadcast that dismisses the call surface. */
     const val ACTION_VOIP_CONTROL = "io.github.magisk317.mipush.action.VOIP_CONTROL"
+
+    /**
+     * No-op full-screen intent action. CallStyle is rejected by AOSP unless the notification
+     * belongs to a foreground service/user-initiated job or declares a full-screen intent.
+     * This action only exists to satisfy that check; it is delivered to [VoipControlReceiver]
+     * and intentionally does nothing.
+     */
+    const val ACTION_CALLSTYLE_FSI_NOOP = "io.github.magisk317.mipush.action.CALLSTYLE_FSI_NOOP"
     const val EXTRA_TARGET_PACKAGE = "io.github.magisk317.mipush.extra.target_package"
     const val EXTRA_NOTIFICATION_ID = "io.github.magisk317.mipush.extra.notification_id"
     const val EXTRA_USER_ID = "io.github.magisk317.mipush.extra.user_id"
     private const val REQUEST_CODE_CANCEL = 0x564F4950
+    private const val REQUEST_CODE_FSI_NOOP = 0x564F5349
 
     /** Marks a builder that already carries NotificationCompat.CallStyle actions. */
     const val EXTRA_CALL_STYLE_APPLIED = "xmsf.voip.call_style_applied"
 
     private val DECLINE_KEYWORDS = listOf(
         "挂断", "拒绝", "拒接", "结束通话", "hang up", "hangup", "decline", "end call",
+    )
+
+    private val ANSWER_KEYWORDS = listOf(
+        "接听", "接通", "接起", "answer", "accept", "pick up", "pickup",
     )
 
     // Keep sequence state per Android user and package. A cloned package can legitimately reuse
@@ -137,11 +152,10 @@ object VoipNotificationHelper {
     ): NotificationCompat.Builder? {
         val extras = metaInfo.extra ?: return null
         val voipType = voipType(extras)
-        // No VoIP payload in this product declares a full-screen intent: they carry a heads-up
-        // style plus answer/decline action intents, and their click intent is a content intent
-        // (DingTalk's BokuiTransferActivity & co.). Synthesizing a full-screen intent from that
-        // click launched the app's call activity on delivery. The notification is the call
-        // surface, so it stays pinned and rings on the VoIP channel until the call is handled.
+        // The payload click intent is a content intent (DingTalk's BokuiTransferActivity &
+        // co.), so it must never become a full-screen intent. CallStyle still needs an FSI to
+        // pass AOSP's foreground-service gate: applyCallStyle installs a dedicated no-op
+        // broadcast that satisfies the check without launching the target app.
         val channelId = NotificationAvailabilityShellBridge.resolveChannelId(
             context,
             metaInfo,
@@ -161,6 +175,17 @@ object VoipNotificationHelper {
             builder.setLargeIcon(largeIcon)
         }
 
+        if (isIncomingCall(metaInfo)) {
+            applyCallStyle(
+                context = context,
+                builder = builder,
+                metaInfo = metaInfo,
+                targetPackage = targetPackage,
+                notificationId = notificationId,
+                largeIcon = largeIcon,
+            )
+        }
+
         val targetBundle = Bundle()
         buildVoipMetadata(extras, targetPackage).forEach(targetBundle::putString)
         builder.addExtras(targetBundle)
@@ -169,6 +194,89 @@ object VoipNotificationHelper {
             "built VoIP notification type=$voipType pkg=$targetPackage id=$notificationId"
         }
         return builder
+    }
+
+    /**
+     * Applies the native CallStyle call surface. The payload supplies the answer/decline
+     * intents; if either is missing we keep the plain ongoing VoIP notification rather than
+     * showing a dead button. The no-op full-screen intent satisfies AOSP's CallStyle gate
+     * without launching the target app.
+     */
+    private fun applyCallStyle(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        metaInfo: PushMetaInfo,
+        targetPackage: String,
+        notificationId: Int,
+        largeIcon: android.graphics.Bitmap?,
+    ) {
+        val extras = metaInfo.extra ?: return
+        var declineIntent: PendingIntent? = null
+        var answerIntent: PendingIntent? = null
+        for (place in 1..3) {
+            val title = MIPushNotificationIntentSupport.getStyleActionTitle(place, extras)
+                ?.takeIf { it.isNotBlank() }
+                ?: continue
+            val pendingIntent = MIPushNotificationIntentSupport.getStylePendingIntent(
+                context = context,
+                pkgName = targetPackage,
+                place = place,
+                metaExtra = extras,
+                notificationId = notificationId,
+            ) ?: continue
+            when {
+                declineIntent == null && matchesAny(title, DECLINE_KEYWORDS) ->
+                    declineIntent = pendingIntent
+                answerIntent == null && matchesAny(title, ANSWER_KEYWORDS) ->
+                    answerIntent = pendingIntent
+            }
+        }
+        val decline = declineIntent
+        val answer = answerIntent
+        if (decline == null || answer == null) {
+            XLog.tagged(TAG).d {
+                "CallStyle skipped pkg=$targetPackage id=$notificationId " +
+                    "decline=${decline != null} answer=${answer != null}"
+            }
+            return
+        }
+
+        val caller = Person.Builder()
+            .setName(SweetTagHandler.renderFtHtmlIfNeeded(metaInfo.title ?: "Incoming Call"))
+            .setImportant(true)
+            .apply {
+                if (largeIcon != null) {
+                    setIcon(IconCompat.createWithBitmap(largeIcon))
+                }
+            }
+            .build()
+        builder.setStyle(
+            NotificationCompat.CallStyle.forIncomingCall(
+                caller,
+                decline,
+                answer,
+            )
+        )
+        builder.setFullScreenIntent(buildNoopFullScreenIntent(context, notificationId), true)
+        builder.extras.putBoolean(EXTRA_CALL_STYLE_APPLIED, true)
+        XLog.tagged(TAG).d {
+            "CallStyle applied pkg=$targetPackage id=$notificationId"
+        }
+    }
+
+    private fun buildNoopFullScreenIntent(
+        context: Context,
+        notificationId: Int,
+    ): PendingIntent {
+        val intent = Intent(context, VoipControlReceiver::class.java).apply {
+            action = ACTION_CALLSTYLE_FSI_NOOP
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            notificationId xor REQUEST_CODE_FSI_NOOP,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     /**
