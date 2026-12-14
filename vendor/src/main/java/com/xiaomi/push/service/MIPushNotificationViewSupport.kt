@@ -95,11 +95,16 @@ object MIPushNotificationViewSupport {
 
     @JvmStatic
     fun getIdForSmallIcon(context: Context, packageName: String): Int {
-        val largeIconId = getIconId(context, packageName, NOTIFICATION_ICON)
+        // Keep this priority in sync with NotificationIconRenderingSupport.processIcon and the
+        // monochrome path: the dedicated mipush_small_notification glyph wins over the larger
+        // mipush_notification artwork. A mismatch here makes the first child use a different
+        // small icon than later children, which forces GroupHelper to fall back to its generic
+        // summary icon.
         var resolvedIconId = getIconId(context, packageName, NOTIFICATION_SMALL_ICON)
-        if (largeIconId > 0) {
-            resolvedIconId = largeIconId
-        } else if (resolvedIconId <= 0) {
+        if (resolvedIconId <= 0) {
+            resolvedIconId = getIconId(context, packageName, NOTIFICATION_ICON)
+        }
+        if (resolvedIconId <= 0) {
             resolvedIconId = context.applicationInfo.icon
         }
         if (resolvedIconId == 0 && Build.VERSION.SDK_INT >= 9) {

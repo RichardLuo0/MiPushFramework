@@ -46,6 +46,18 @@ object XMPushUtils {
         }
     }
 
+    /**
+     * Resolve the target package context without depending on the notification hook probe.
+     * Icon resolution must use the target app's resources from the very first post, otherwise
+     * the first notification can take the launcher-icon silhouette path while later ones use
+     * the app's mipush drawable, leaving the group summary with mismatched child icons.
+     */
+    @JvmStatic
+    fun getPackageContextDirect(context: Context, packageName: String, flags: Int = 0): Context {
+        return runCatching { context.createPackageContext(packageName, flags) }
+            .getOrDefault(context)
+    }
+
     @JvmStatic
     fun packToContainer(payload: ByteArray?): XmPushActionContainer? {
         if (payload == null) {

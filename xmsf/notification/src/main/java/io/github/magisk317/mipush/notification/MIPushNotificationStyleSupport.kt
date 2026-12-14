@@ -10,6 +10,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
+import android.os.UserManager
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -159,7 +160,7 @@ object MIPushNotificationStyleSupport {
             pkgCtx,
             packageName,
             conversation,
-            getMessagingUser(pkgCtx, packageName),
+            getMessagingUser(context),
             groupConversation
         )
     }
@@ -385,9 +386,9 @@ object MIPushNotificationStyleSupport {
         notificationBuilder: NotificationCompat.Builder
     ) {
         val style = NotificationCompat.MessagingStyle(messagingUser)
-        if (groupConversation) {
-            style.setConversationTitle(conversation.name)
-        }
+        // Set the title for 1:1 chats as well. Without it, AOSP falls back to the
+        // MessagingStyle user name, which is the local user rather than the conversation.
+        style.setConversationTitle(conversation.name)
         style.setGroupConversation(groupConversation)
         messages.forEach { style.addMessage(it) }
         notificationBuilder.setStyle(style)
@@ -403,12 +404,19 @@ object MIPushNotificationStyleSupport {
     ) {
         try {
             val key = group.key ?: group.name.toString()
+            val icon = group.icon
+            if (icon == null) {
+                // No avatar source. Drop the dynamic and cached long-lived shortcut so a
+                // previous icon cannot keep surfacing as this conversation's large icon.
+                ShortcutManagerCompat.removeLongLivedShortcuts(pkgCtx, listOf(key))
+                return
+            }
             val intent = getSdkIntentForMessagingStyle(context, container, packageName) ?: return
             val shortcut = ShortcutInfoCompat.Builder(pkgCtx, key)
                 .setIntent(intent)
                 .setLongLived(true)
                 .setShortLabel(group.name ?: key)
-                .setIcon(group.icon)
+                .setIcon(icon)
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(pkgCtx, shortcut)
             notificationBuilder.setShortcutInfo(shortcut)
@@ -505,11 +513,13 @@ object MIPushNotificationStyleSupport {
     internal fun selectConversationIconUri(primary: String?, fallback: String?): String? =
         primary?.takeIf { it.isNotBlank() } ?: fallback?.takeIf { it.isNotBlank() }
 
-    private fun getMessagingUser(pkgCtx: Context, packageName: String): Person {
-        val label = runCatching {
-            pkgCtx.packageManager.getApplicationLabel(pkgCtx.applicationInfo).toString()
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: packageName
-        return Person.Builder().setName(label).build()
+    private fun getMessagingUser(context: Context): Person {
+        // The MessagingStyle user is the local user, not the posting app. Using the app label
+        // here leaks into the collapsed title whenever no conversation title is available.
+        val name = runCatching {
+            (context.getSystemService(Context.USER_SERVICE) as? UserManager)?.userName
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        return Person.Builder().setName(name).build()
     }
 
     private fun determineTitleAndDespByDIP(

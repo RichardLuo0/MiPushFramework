@@ -721,14 +721,15 @@ object MIPushNotificationIntentSupport {
                 FLAG_IMMUTABLE_UPDATE_CURRENT
             )
             PushConstants.NOTIFICATION_CLICK_DEFAULT,
-            PushConstants.NOTIFICATION_CLICK_INTENT -> PendingIntent.getService(
+            PushConstants.NOTIFICATION_CLICK_INTENT -> PendingIntent.getActivity(
+                // Style buttons (including CallStyle answer/decline) already carry their final
+                // target Intent. Launch it directly as an Activity PendingIntent so the system
+                // grants the notification-action background-activity-start token; routing it
+                // through the XMSF background Service (MyPushMessageHandler) loses that token
+                // and the activity start is silently blocked on modern Android.
                 context,
                 pendingIntentRequestCode(pkgName, notificationId, place),
-                Intent().apply {
-                    component = ComponentName("com.xiaomi.xmsf", "com.xiaomi.push.sdk.MyPushMessageHandler")
-                    putExtra(EXTRA_STYLE_TARGET_INTENT, intent)
-                    data = pendingIntentIdentity(pkgName, notificationId, place)
-                },
+                intent,
                 FLAG_IMMUTABLE_UPDATE_CURRENT
             )
             else -> null
