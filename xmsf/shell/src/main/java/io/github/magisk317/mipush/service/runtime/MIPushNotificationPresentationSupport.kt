@@ -40,7 +40,7 @@ internal object MIPushNotificationPresentationSupport {
         val metaInfo = container.metaInfo
         val packageName = MIPushNotificationHelper.getTargetPackage(container)
 
-        val pkgCtx = XMPushUtils.getPackageContext(context, packageName)
+        val pkgCtx = XMPushUtils.getPackageContextDirect(context, packageName)
         val message = MIPushNotificationStyleSupport.createMessage(context, container, pkgCtx)
         val custom = XMPushUtils.getConfiguration(metaInfo)
         val useMessagingStyle = message != null && custom.useMessagingStyle(false)
@@ -163,7 +163,7 @@ internal object MIPushNotificationPresentationSupport {
     ): JsonObject {
         val metaInfo = container.metaInfo
         val packageName = MIPushNotificationHelper.getTargetPackage(container)
-        val pkgCtx = XMPushUtils.getPackageContext(context, packageName)
+        val pkgCtx = XMPushUtils.getPackageContextDirect(context, packageName)
         val message = MIPushNotificationStyleSupport.createMessage(context, container, pkgCtx)
         val custom = XMPushUtils.getConfiguration(metaInfo)
         val useMessagingStyle = message != null && custom.useMessagingStyle(false)

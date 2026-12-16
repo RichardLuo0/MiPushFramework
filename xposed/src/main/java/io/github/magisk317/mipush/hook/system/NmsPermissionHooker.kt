@@ -264,26 +264,25 @@ object NmsPermissionHooker {
     private fun hookNotificationEnqueue(preserveDelegateIdentity: Boolean): HookCallback = {
         replace {
             var token: Long? = null
-            val xmsfCaller = fromXmsf()
-            if (xmsfCaller) {
-                if (preserveDelegateIdentity) {
-                    // Keep the stock delegate identity. SystemUI and MIUI notification policy use
-                    // opPkg=com.xiaomi.xmsf to distinguish a target-app MiPush notification from
-                    // a notification posted by the Android system itself.
-                    args[1] = XMSF_PACKAGE_NAME
-            } else {
-                    val targetUserId = (args.getOrNull(5) as? Int)
-                        ?.takeIf { it >= 0 }
-                        ?: userIdFromUid(Binder.getCallingUid())
-                    token = Binder.clearCallingIdentity()
-                    Binder.restoreCallingIdentity(systemIdentityForUser(targetUserId, Process.myPid()))
-                    args[1] = ANDROID_PACKAGE_NAME
-                }
-            }
             try {
-                invokeOriginal()
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.targetException ?: e.cause ?: e
+                if (fromXmsf()) {
+                    if (preserveDelegateIdentity) {
+                        // Keep the stock delegate identity. SystemUI and MIUI notification policy use
+                        // opPkg=com.xiaomi.xmsf to distinguish a target-app MiPush notification from
+                        // a notification posted by the Android system itself.
+                        args[1] = XMSF_PACKAGE_NAME
+                    } else {
+                        val targetUserId = (args.getOrNull(5) as? Int)
+                            ?.takeIf { it >= 0 }
+                            ?: userIdFromUid(Binder.getCallingUid())
+                        token = Binder.clearCallingIdentity()
+                        Binder.restoreCallingIdentity(systemIdentityForUser(targetUserId, Process.myPid()))
+                        args[1] = ANDROID_PACKAGE_NAME
+                    }
+                }
+                // Continue the hook chain with the identity/args above preserved; invokeOriginal
+                // bypasses the chain and can restore the original caller identity.
+                proceed()
             } finally {
                 if (token != null) {
                     Binder.restoreCallingIdentity(token)
@@ -564,7 +563,7 @@ object NmsPermissionHooker {
                         // binder identity is restored. Clear identity to avoid SecurityException.
                         val token = Binder.clearCallingIdentity()
                         try {
-                            invokeOriginal()
+                            proceed()
                         } finally {
                             Binder.restoreCallingIdentity(token)
                         }

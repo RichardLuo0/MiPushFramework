@@ -403,14 +403,14 @@ object MIPushNotificationStyleSupport {
         notificationBuilder: NotificationCompat.Builder
     ) {
         try {
-            val key = group.key ?: group.name.toString()
-            val icon = group.icon
-            if (icon == null) {
-                // No avatar source. Drop the dynamic and cached long-lived shortcut so a
-                // previous icon cannot keep surfacing as this conversation's large icon.
-                ShortcutManagerCompat.removeLongLivedShortcuts(pkgCtx, listOf(key))
-                return
-            }
+            // AOSP treats any long-lived, enabled shortcut as a valid conversation shortcut
+            // without checking its icon. Referencing a stale/icon-less shortcut switches the
+            // notification to ConversationLayout, which renders a default avatar circle instead
+            // of the app icon. Only publish and reference a shortcut when a real icon exists.
+            val icon = group.icon ?: return
+            val key = group.key
+                ?: group.name?.toString()?.takeIf { it.isNotBlank() }
+                ?: return
             val intent = getSdkIntentForMessagingStyle(context, container, packageName) ?: return
             val shortcut = ShortcutInfoCompat.Builder(pkgCtx, key)
                 .setIntent(intent)
