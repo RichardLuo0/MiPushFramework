@@ -18,6 +18,7 @@
     <string name="mock_messaging_conversation">Test Conversation</string>
     <string name="mock_messaging_reply">Reply message</string>
     <string name="mock_messaging_user">Test User</string>
+    <string name="notification_messaging_user">Me</string>
     <string name="mock_progress_downloading">Downloading…</string>
     <string name="mock_voip_accept">Accept</string>
     <string name="mock_voip_decline">Decline</string>

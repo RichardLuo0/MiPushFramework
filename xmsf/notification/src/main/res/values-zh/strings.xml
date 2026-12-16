@@ -7,5 +7,6 @@
     <string name="mock_bigpicture_summary">大图片摘要</string>
     <string name="push_fallback_channel_name">推送通知（备用）</string>
     <string name="push_fallback_channel_description">目标应用的推送渠道不可用时使用。</string>
+    <string name="notification_messaging_user">我</string>
     <string name="voip_cancel_action">取消</string>
 </resources>

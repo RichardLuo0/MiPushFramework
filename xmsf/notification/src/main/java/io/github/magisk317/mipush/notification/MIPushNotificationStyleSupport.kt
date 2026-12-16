@@ -10,7 +10,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
-import android.os.UserManager
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -22,6 +21,7 @@ import com.xiaomi.push.service.MIPushNotificationViewSupport
 import io.github.magisk317.mipush.common.cache.IconCache
 import io.github.magisk317.mipush.platform.support.XMPushUtils
 import io.github.magisk317.mipush.common.utils.Utils
+import io.github.magisk317.mipush.xmsf.notification.R
 import com.xiaomi.xmpush.thrift.PushMetaInfo
 import com.xiaomi.xmpush.thrift.XmPushActionContainer
 import java.util.LinkedHashMap
@@ -514,12 +514,11 @@ object MIPushNotificationStyleSupport {
         primary?.takeIf { it.isNotBlank() } ?: fallback?.takeIf { it.isNotBlank() }
 
     private fun getMessagingUser(context: Context): Person {
-        // The MessagingStyle user is the local user, not the posting app. Using the app label
-        // here leaks into the collapsed title whenever no conversation title is available.
-        val name = runCatching {
-            (context.getSystemService(Context.USER_SERVICE) as? UserManager)?.userName
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-        return Person.Builder().setName(name).build()
+        // The push payload carries no local-user name, and MessagingStyle requires the user
+        // to have a non-empty name. Use the localized "Me"/"我" label.
+        return Person.Builder()
+            .setName(context.getString(R.string.notification_messaging_user))
+            .build()
     }
 
     private fun determineTitleAndDespByDIP(
