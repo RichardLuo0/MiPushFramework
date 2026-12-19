@@ -9,6 +9,7 @@ import com.xiaomi.push.service.NotificationUtils
 import com.xiaomi.xmsf.stock.StockSurfaceSupport
 import io.github.magisk317.xposed.logging.XLog
 import io.github.magisk317.mipush.common.utils.Utils
+import io.github.magisk317.mipush.notification.MIPushNotificationStyleSupport
 import io.github.magisk317.mipush.notification.TopNotificationCoordinator
 import io.github.magisk317.mipush.notification.SweetNotificationCoordinator
 
@@ -16,7 +17,19 @@ import io.github.magisk317.mipush.notification.SweetNotificationCoordinator
 class NotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
+        MIPushNotificationStyleSupport.setNotificationListenerConnected(true)
         StockSurfaceSupport.recordNotificationEvent(this, "listener_connected", packageName)
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        MIPushNotificationStyleSupport.setNotificationListenerConnected(false)
+        StockSurfaceSupport.recordNotificationEvent(this, "listener_disconnected", packageName)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        MIPushNotificationStyleSupport.setNotificationListenerConnected(false)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -56,6 +69,7 @@ class NotificationListener : NotificationListenerService() {
         // cancels jobs created by the dormant vendor route; invoking both paths would let a stale
         // removal cancel the replacement generation after the coordinator deliberately rejected it.
         TopNotificationCoordinator.onNotificationRemoved(this, sbn)
+        MIPushNotificationStyleSupport.clearConversationHistoryForRemovedNotification(sbn)
         if (NotificationUtils.isNotificationFromXmsf(this, sbn)) {
             StockSurfaceSupport.recordNotificationEvent(this, "removed", sbn.packageName)
         }

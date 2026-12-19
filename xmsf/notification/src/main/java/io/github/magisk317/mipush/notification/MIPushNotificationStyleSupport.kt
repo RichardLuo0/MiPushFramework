@@ -6,11 +6,13 @@ import io.github.magisk317.mipush.common.utils.logI
 import io.github.magisk317.mipush.common.utils.logV
 import io.github.magisk317.mipush.common.utils.logW
 
+import android.app.Notification
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.content.pm.PackageManager
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -63,6 +65,11 @@ object MIPushNotificationStyleSupport {
                 eldest: MutableMap.MutableEntry<ConversationKey, ConversationHistory>
             ): Boolean = size > MAX_CACHED_CONVERSATIONS
         }
+
+    // The listener reports external removals (swipe, auto-cancel, clear-all, app cancel).
+    // While it is connected, cache hits do not need an active-notification query per message.
+    @Volatile
+    private var notificationListenerConnected = false
 
     fun normalStyleNotificationBuilder(
         context: Context,
@@ -229,10 +236,58 @@ object MIPushNotificationStyleSupport {
 
     fun clearConversationHistories(packageName: String, userId: Int = currentUserId()) {
         synchronized(conversationHistories) {
-            conversationHistories.keys.removeIf {
+            val removed = conversationHistories.keys.count {
                 it.userId == userId && it.packageName == packageName
             }
+            if (removed > 0) {
+                conversationHistories.keys.removeIf {
+                    it.userId == userId && it.packageName == packageName
+                }
+                logD("clear conversation histories pkg=$packageName user=$userId removed=$removed")
+            }
         }
+    }
+
+    fun setNotificationListenerConnected(connected: Boolean) {
+        notificationListenerConnected = connected
+        // Remove any history that could have gone stale while the listener was unavailable.
+        // On the next message the cache is seeded from the still-active notification, if any.
+        clearAllConversationHistories()
+    }
+
+    fun clearConversationHistoryForRemovedNotification(sbn: StatusBarNotification) {
+        try {
+            val targetPackage = resolveNotificationTargetPackage(sbn)
+            // Clear the whole target package rather than only sbn.id:
+            // - XMSF local fallback posts under XMSF's own package, while the history key uses
+            //   the target package;
+            // - dedup can publish under a merged notification id that differs from the id used
+            //   as the history key.
+            // Other active conversations re-seed from their live MessagingStyle notification
+            // on their next message.
+            clearConversationHistories(targetPackage, sbn.userId)
+        } catch (e: RuntimeException) {
+            logE("Failed to clear conversation history for removed notification", e)
+        }
+    }
+
+    private fun clearAllConversationHistories() {
+        val removed = synchronized(conversationHistories) {
+            val size = conversationHistories.size
+            conversationHistories.clear()
+            size
+        }
+        if (removed > 0) {
+            logD("clear all conversation histories removed=$removed")
+        }
+    }
+
+    private fun resolveNotificationTargetPackage(sbn: StatusBarNotification): String {
+        val extras = sbn.notification.extras
+        val targetPackage = sequenceOf("xmsf_target_package", "miui.targetPkg", "target_package")
+            .mapNotNull { key -> extras?.getString(key)?.takeIf { it.isNotBlank() } }
+            .firstOrNull()
+        return targetPackage ?: sbn.packageName
     }
 
     private fun collectConversationMessages(
@@ -253,6 +308,21 @@ object MIPushNotificationStyleSupport {
             if (history != null && now - history.updatedElapsedMs > CONVERSATION_HISTORY_TTL_MS) {
                 conversationHistories.remove(key)
                 history = null
+            }
+            if (
+                history != null &&
+                !notificationListenerConnected &&
+                hasActiveNotification(packageName, notificationId, userId) == false
+            ) {
+                // Fallback only while the NotificationListener is unavailable. Normally
+                // onNotificationRemoved drops the history in a push callback, avoiding an
+                // active-notification binder query for every message.
+                conversationHistories.remove(key)
+                history = null
+                logD(
+                    "drop stale conversation history pkg=$packageName id=$notificationId " +
+                        "conversation=${key.conversationId} reason=listener_disconnected"
+                )
             }
             if (history == null) {
                 val seededMessages = activeStyleMessages(packageName, notificationId, userId)
@@ -333,12 +403,27 @@ object MIPushNotificationStyleSupport {
         return emptyList()
     }
 
+    /**
+     * Returns null when the active-notification lookup itself fails, so callers can distinguish
+     * "definitely removed" from "unable to verify".
+     */
+    private fun hasActiveNotification(
+        packageName: String,
+        notificationId: Int,
+        userId: Int,
+    ): Boolean? = try {
+        findActiveNotification(packageName, notificationId, userId) != null
+    } catch (e: RuntimeException) {
+        logE("Failed to verify active notification pkg=$packageName id=$notificationId", e)
+        null
+    }
+
     @Suppress("DEPRECATION")
     private fun findActiveNotification(
         packageName: String,
         notificationId: Int,
         userId: Int,
-    ) =
+    ): Notification? =
         io.github.magisk317.mipush.notification.NotificationController.getNotificationManagerEx()
             .getActiveNotifications(packageName)
             ?.firstOrNull { it != null && it.id == notificationId && it.userId == userId }
